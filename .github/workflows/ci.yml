@@ -25,6 +25,8 @@ jobs:
           pip install pytest httpx
 
       - name: Run pytest suite
+        env:
+          PYTHONPATH: .
         run: pytest -v
 
       - name: Build Docker image
