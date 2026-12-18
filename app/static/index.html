@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -22,62 +22,92 @@
     body {
       margin: 0;
       min-height: 100vh;
-      background: radial-gradient(900px 500px at 50% -10%, rgba(56,189,248,0.12), transparent), var(--bg);
+      background: radial-gradient(900px 500px at 50% -10%, rgba(56, 189, 248, 0.12), transparent), var(--bg);
       color: var(--text);
-      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
       display: grid;
       place-items: start center;
       padding: 48px 16px;
     }
     .wrap { width: 100%; max-width: 680px; }
     header {
-      display: flex; align-items: center; justify-content: space-between;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
       margin-bottom: 20px;
     }
     .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; letter-spacing: -0.02em; }
     .dot { width: 9px; height: 9px; border-radius: 999px; background: var(--accent); box-shadow: 0 0 14px var(--accent); }
     .pill {
-      font-size: 12px; color: var(--muted); background: var(--panel);
-      border: 1px solid var(--border); padding: 5px 10px; border-radius: 999px;
+      font-size: 12px;
+      color: var(--muted);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 5px 10px;
+      border-radius: 999px;
     }
     .card {
-      background: color-mix(in srgb, var(--panel) 92%, black);
-      border: 1px solid var(--border); border-radius: var(--radius);
-      padding: 18px; box-shadow: 0 20px 50px rgba(0,0,0,0.35);
+      background: #101622;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
     }
     form { display: flex; gap: 10px; }
     input[type="email"] {
-      flex: 1; background: var(--panel-2); color: var(--text);
-      border: 1px solid var(--border); border-radius: 10px;
-      padding: 13px 14px; font-size: 15px; outline: none;
+      flex: 1;
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 13px 14px;
+      font-size: 15px;
+      outline: none;
     }
     input[type="email"]:focus { border-color: var(--accent); }
     button {
-      background: var(--text); color: var(--bg); border: 0; border-radius: 10px;
-      padding: 0 18px; font-weight: 600; font-size: 14px; cursor: pointer;
-      transition: transform .08s ease, opacity .15s ease;
+      background: var(--text);
+      color: var(--bg);
+      border: 0;
+      border-radius: 10px;
+      padding: 0 18px;
+      font-weight: 600;
+      font-size: 14px;
+      cursor: pointer;
+      transition: transform 0.08s ease, opacity 0.15s ease;
     }
     button:active { transform: scale(0.98); }
     button:disabled { opacity: 0.55; cursor: not-allowed; }
     .history { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
     .chip {
-      font-size: 12px; color: var(--muted); background: transparent;
-      border: 1px solid var(--border); border-radius: 999px; padding: 5px 10px;
+      font-size: 12px;
+      color: var(--muted);
+      background: transparent;
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 5px 10px;
     }
     .chip:hover { color: var(--text); border-color: #374151; }
     .status { margin-top: 16px; display: none; }
     .banner {
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 14px 16px; border-radius: 12px; border: 1px solid var(--border);
-      background: var(--panel-2); margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 16px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      margin-bottom: 12px;
     }
     .badge { font-size: 12px; font-weight: 600; padding: 4px 9px; border-radius: 999px; }
-    .ok { color: var(--ok); background: rgba(16,185,129,0.12); }
-    .warn { color: var(--warn); background: rgba(245,158,11,0.12); }
-    .bad { color: var(--bad); background: rgba(239,68,68,0.12); }
+    .ok { color: var(--ok); background: rgba(16, 185, 129, 0.12); }
+    .warn { color: var(--warn); background: rgba(245, 158, 11, 0.12); }
+    .bad { color: var(--bad); background: rgba(239, 68, 68, 0.12); }
     .list { display: grid; gap: 10px; }
     .item {
-      border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
       background: var(--panel-2);
     }
     .item-top { display: flex; justify-content: space-between; gap: 12px; font-weight: 600; }
@@ -105,4 +135,139 @@
       <div class="status" id="status">
         <div class="banner">
           <div>
-            <div id="summaryTitle" style="font-weight:
+            <div id="summaryTitle" style="font-weight:600;"></div>
+            <div id="summarySub" class="meta" style="margin-top:2px;"></div>
+          </div>
+          <span id="summaryBadge" class="badge"></span>
+        </div>
+        <div class="list" id="results"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const form = document.getElementById("checkForm");
+    const input = document.getElementById("emailInput");
+    const btn = document.getElementById("submitBtn");
+    const statusEl = document.getElementById("status");
+    const titleEl = document.getElementById("summaryTitle");
+    const subEl = document.getElementById("summarySub");
+    const badgeEl = document.getElementById("summaryBadge");
+    const resultsEl = document.getElementById("results");
+    const historyEl = document.getElementById("history");
+    const modePill = document.getElementById("modePill");
+
+    const CACHE_KEY = "breachalert_recent_v1";
+    let cache = {};
+    try {
+      cache = JSON.parse(localStorage.getItem(CACHE_KEY) || "{}");
+    } catch (_) {
+      cache = {};
+    }
+
+    function renderHistory() {
+      const emails = Object.keys(cache).slice(-6).reverse();
+      historyEl.innerHTML = "";
+      for (const em of emails) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "chip";
+        chip.textContent = em;
+        chip.addEventListener("click", () => {
+          input.value = em;
+          runCheck(em);
+        });
+        historyEl.appendChild(chip);
+      }
+    }
+
+    function renderPayload(email, data) {
+      statusEl.style.display = "block";
+      resultsEl.innerHTML = "";
+      const breaches = Array.isArray(data.breaches) ? data.breaches : [];
+      const mode = data.mode || "fallback";
+      modePill.textContent = mode === "live" ? "Live HIBP" : "Fallback mode";
+
+      if (data.error) {
+        titleEl.textContent = data.error;
+        subEl.textContent = email;
+        badgeEl.className = "badge warn";
+        badgeEl.textContent = "Notice";
+        return;
+      }
+
+      if (breaches.length === 0) {
+        titleEl.textContent = "No breaches found";
+        subEl.textContent = `${email} · ${mode === "live" ? "Verified via HIBP" : "Local fallback (no API key)"}`;
+        badgeEl.className = "badge ok";
+        badgeEl.textContent = "Clean";
+        return;
+      }
+
+      titleEl.textContent = `${breaches.length} breach${breaches.length > 1 ? "es" : ""} found`;
+      subEl.textContent = `${email} · Rotate password & enable 2FA`;
+      badgeEl.className = "badge bad";
+      badgeEl.textContent = "Exposed";
+
+      for (const b of breaches) {
+        const div = document.createElement("div");
+        div.className = "item";
+        const tags = (b.data_classes || b.DataClasses || [])
+          .map((t) => `<span class="tag">${t}</span>`)
+          .join("");
+        div.innerHTML = `
+          <div class="item-top">
+            <span>${b.title || b.Title || b.name || b.Name || "Breach"}</span>
+            <span class="meta">${b.breach_date || b.BreachDate || ""}</span>
+          </div>
+          <div class="meta">${b.domain || b.Domain || ""}</div>
+          <div class="tags">${tags}</div>
+        `;
+        resultsEl.appendChild(div);
+      }
+    }
+
+    async function runCheck(rawEmail) {
+      const email = rawEmail.trim().toLowerCase();
+      if (!email) return;
+
+      if (cache[email]) {
+        renderPayload(email, cache[email]);
+      }
+
+      btn.disabled = true;
+      btn.textContent = "Checking…";
+      try {
+        const res = await fetch(`/breaches/check?email=${encodeURIComponent(email)}`);
+        const data = await res.json();
+        if (!res.ok) {
+          renderPayload(email, { error: data.detail || `Request failed (${res.status})` });
+        } else {
+          cache[email] = data;
+          localStorage.setItem(CACHE_KEY, JSON.stringify(cache));
+          renderHistory();
+          renderPayload(email, data);
+        }
+      } catch (_) {
+        renderPayload(email, { error: "Could not reach backend API. Is uvicorn running?" });
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Check";
+      }
+    }
+
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      runCheck(input.value);
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        input.value = "";
+        input.focus();
+      }
+    });
+
+    renderHistory();
+  </script>
+</body>
+</html>
