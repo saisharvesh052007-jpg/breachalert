@@ -1,14 +1,17 @@
 from datetime import datetime, timezone
 import json
+from pathlib import Path
 import secrets
 import sqlite3
 import time
 import uuid
-from fastapi import FastAPI, HTTPException, Request
+
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
-from pydantic import BaseModel, EmailStr
+from fastapi.responses import FileResponse, HTMLResponse
 import httpx
+from pydantic import BaseModel, EmailStr
+
 from app.advice import build_actionable_advice
 from app.cache import get_cached_scan, set_cached_scan
 from app.config import settings
@@ -16,6 +19,7 @@ from app.database import get_connection, init_db
 from app.logging_config import setup_logging
 from app.mailer import send_verification_email
 from app.scanner import scan_email_for_breaches
+from app.services.hibp_client import HIBPAuthError, HIBPClient, HIBPRateLimitError
 
 init_db()
 
@@ -26,6 +30,7 @@ app = FastAPI(title=settings.app_name)
 CACHE_TTL_SECONDS = 86400  # 24 hours
 FREE_TIER_MAX_EMAILS = 1
 FAMILY_TIER_MAX_EMAILS = 5
+STATIC_DIR = Path(__file__).parent / "static"
 
 allowed_origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
 app.add_middleware(
@@ -96,7 +101,7 @@ _ensure_scan_columns()
 def _format_breaches_with_advice(raw_breaches: list[dict]) -> list[dict]:
     enriched: list[dict] = []
     for breach in raw_breaches:
-        classes = breach.get("data_classes", [])
+        classes = breach.get("data_classes") or breach.get("DataClasses") or []
         enriched.append(
             {
                 **breach,
@@ -119,9 +124,56 @@ async def _scan_with_24h_cache(email: str, force_refresh: bool = False) -> tuple
     return raw_list, False
 
 
-@app.get("/")
-def home() -> dict[str, str]:
+@app.get("/", include_in_schema=False)
+def home():
+    index_path = STATIC_DIR / "index.html"
+    if index_path.exists():
+        return FileResponse(index_path)
     return {"message": "BreachAlert is running"}
+
+
+@app.get("/breaches/check")
+async def check_breaches(email: EmailStr = Query(...)) -> dict:
+    normalized = email.strip().lower()
+    cached = get_cached_scan(normalized)
+    if cached is not None:
+        client = HIBPClient()
+        mode = "live" if client.has_api_key else "fallback"
+        return {
+            "email": normalized,
+            "mode": mode,
+            "cache_hit": True,
+            "breached": len(cached) > 0,
+            "breaches": _format_breaches_with_advice(cached),
+            "warning": None if client.has_api_key else "HIBP_API_KEY not configured; returning cached fallback response.",
+        }
+
+    client = HIBPClient()
+    try:
+        result = await client.check_email(normalized)
+    except HIBPRateLimitError as exc:
+        raise HTTPException(
+            status_code=429,
+            detail=str(exc),
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        ) from exc
+    except HIBPAuthError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="Could not contact breach service") from exc
+
+    breaches_list = result.breaches if isinstance(result.breaches, list) else []
+    if result.mode == "live":
+        set_cached_scan(normalized, breaches_list, ttl_seconds=CACHE_TTL_SECONDS)
+
+    return {
+        "email": result.email,
+        "mode": result.mode,
+        "cache_hit": False,
+        "breached": result.breached,
+        "breaches": _format_breaches_with_advice(breaches_list),
+        "warning": result.warning,
+    }
 
 
 @app.get("/health/live")
