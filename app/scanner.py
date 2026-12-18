@@ -1,6 +1,8 @@
+from __future__ import annotations
+
 from dataclasses import dataclass
-from typing import Any
 import httpx
+
 from app.config import settings
 
 
@@ -16,9 +18,9 @@ class BreachResult:
 async def scan_email_for_breaches(email: str) -> list[BreachResult]:
     clean_email = email.strip().lower()
 
-    # Local test mode when no HIBP API key is set yet
-    if not settings.hibp_api_key and settings.env == "development":
-        if clean_email.endswith("@example.com"):
+    # Fallback mode when no HIBP API key is configured
+    if not settings.hibp_api_key:
+        if settings.env == "development" and clean_email.endswith("@example.com"):
             return [
                 BreachResult(
                     name="DemoLeak2025",
@@ -30,32 +32,45 @@ async def scan_email_for_breaches(email: str) -> list[BreachResult]:
             ]
         return []
 
-    url = f"{settings.hibp_base_url}/breachedaccount/{clean_email}"
+    base_url = settings.hibp_base_url.rstrip("/")
+    url = f"{base_url}/breachedaccount/{clean_email}"
     headers = {
         "User-Agent": settings.hibp_user_agent,
         "hibp-api-key": settings.hibp_api_key,
     }
 
     async with httpx.AsyncClient(timeout=15.0) as client:
-        resp = await client.get(url, headers=headers, params={"truncateResponse": "false"})
+        resp = await client.get(
+            url,
+            headers=headers,
+            params={"truncateResponse": "false"},
+        )
 
     # 404 in HIBP means no breaches found for this email
     if resp.status_code == 404:
         return []
 
     if resp.status_code == 429:
-        raise RuntimeError("Rate limit hit on breach API. Slow down requests or add caching.")
+        retry_after = resp.headers.get("Retry-After", "2")
+        raise RuntimeError(
+            f"Rate limit hit on breach API (Retry-After: {retry_after}s). Slow down requests or add caching."
+        )
+
+    if resp.status_code in (401, 403):
+        raise PermissionError("HIBP API rejected the request; check HIBP_API_KEY.")
 
     resp.raise_for_status()
-    data: list[dict[str, Any]] = resp.json()
+    payload = resp.json()
+    if not isinstance(payload, list):
+        return []
 
     return [
         BreachResult(
             name=item.get("Name", ""),
-            title=item.get("Title", item.get("Name", "")),
+            title=item.get("Title", ""),
             domain=item.get("Domain", ""),
             breach_date=item.get("BreachDate", ""),
             data_classes=item.get("DataClasses", []),
         )
-        for item in data
+        for item in payload
     ]
