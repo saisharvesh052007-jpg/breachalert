@@ -1,4 +1,4 @@
-﻿# BreachAlert
+# BreachAlert
 
 FastAPI and SQLite breach-monitoring API with Have I Been Pwned (HIBP) integration, health probes, a `pytest` suite, Docker support, and GitHub Actions CI.
 
@@ -12,5 +12,5 @@ FastAPI and SQLite breach-monitoring API with Have I Been Pwned (HIBP) integrati
 
 1. **Clone the repository**
    ```powershell
-   git clone [https://github.com/saisharvesh052007-jpg/breachalert.git](https://github.com/saisharvesh052007-jpg/breachalert.git)
+   git clone https://github.com/saisharvesh052007-jpg/breachalert.git
    cd breachalert
