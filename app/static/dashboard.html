@@ -1,0 +1,159 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BreachAlert Dashboard</title>
+  <style>
+    :root {
+      --bg: #0b1120; --card: #111827; --card-border: #1f2937; --text: #f3f4f6;
+      --muted: #9ca3af; --primary: #3b82f6; --primary-hover: #2563eb;
+      --success-bg: rgba(16, 185, 129, 0.16); --success-text: #34d399;
+      --family-bg: rgba(59, 130, 246, 0.22); --family-text: #93c5fd;
+      --free-bg: rgba(148, 163, 184, 0.18); --free-text: #cbd5e1;
+      --danger-bg: rgba(239, 68, 68, 0.16); --danger-text: #f87171;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg); color: var(--text);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.5; padding: 32px 16px;
+    }
+    .container { max-width: 880px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+    .header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 12px; border-bottom: 1px solid var(--card-border); }
+    .header h1 { font-size: 24px; font-weight: 700; }
+    .header a { color: var(--muted); text-decoration: none; font-size: 14px; }
+    .header a:hover { color: var(--text); }
+    .card { background: var(--card); border: 1px solid var(--card-border); border-radius: 12px; padding: 20px; box-shadow: 0 4px 20px rgba(0,0,0,0.25); }
+    .card h2 { font-size: 18px; font-weight: 600; margin-bottom: 14px; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    input[type="email"], input[type="text"], select {
+      background: #0f172a; color: var(--text); border: 1px solid #334155;
+      border-radius: 8px; padding: 10px 12px; font-size: 14px; outline: none;
+    }
+    input[type="email"], input[type="text"] { flex: 1; min-width: 220px; }
+    input:focus, select:focus { border-color: var(--primary); box-shadow: 0 0 0 2px rgba(59,130,246,0.2); }
+    button {
+      background: var(--primary); color: #fff; border: none; border-radius: 8px;
+      padding: 10px 16px; font-size: 14px; font-weight: 500; cursor: pointer;
+    }
+    button:hover { background: var(--primary-hover); }
+    button.secondary { background: #1e293b; border: 1px solid #334155; color: var(--text); }
+    button.secondary:hover { background: #334155; }
+    button.danger { background: rgba(239,68,68,0.14); border: 1px solid rgba(239,68,68,0.35); color: #fca5a5; }
+    button.danger:hover { background: rgba(239,68,68,0.26); }
+    .status-msg { margin-top: 12px; font-size: 13px; color: var(--success-text); }
+    .email-card { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; }
+    .email-info { display: flex; flex-direction: column; gap: 6px; min-width: 240px; flex: 1; }
+    .email-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .email-address { font-weight: 600; font-size: 15px; margin-right: 4px; }
+    .meta { font-size: 13px; color: var(--muted); }
+    .actions { display: flex; gap: 8px; align-items: center; }
+    .badge { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+    .badge-verified { background: var(--success-bg); color: var(--success-text); }
+    .badge-family { background: var(--family-bg); color: var(--family-text); }
+    .badge-free { background: var(--free-bg); color: var(--free-text); }
+    .badge-alert { background: var(--danger-bg); color: var(--danger-text); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>BreachAlert Dashboard</h1>
+      <a href="/">Back to Quick Check</a>
+    </div>
+    <div class="card">
+      <h2>Add &amp; Verify Monitored Email</h2>
+      <div class="row">
+        <input id="emailInput" type="email" placeholder="you@example.com" />
+        <select id="planSelect">
+          <option value="free">Free (1 email)</option>
+          <option value="family">Family (5 emails)</option>
+        </select>
+        <button id="addBtn" type="button">Add Email</button>
+      </div>
+      <div id="statusMsg" class="status-msg"></div>
+    </div>
+    <div class="card">
+      <div class="row">
+        <button id="runScheduledBtn" type="button">Run Scheduled Scan</button>
+        <button id="refreshBtn" class="secondary" type="button">Refresh Dashboard</button>
+      </div>
+    </div>
+    <div id="watchList" class="container" style="padding:0;"></div>
+  </div>
+  <script>
+    const statusMsg = document.getElementById("statusMsg");
+    const watchList = document.getElementById("watchList");
+    function escapeHtml(v) {
+      return String(v ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+    }
+    function formatTimestamp(iso) {
+      if (!iso) return "Never scanned";
+      const d = new Date(iso);
+      return Number.isNaN(d.getTime()) ? escapeHtml(iso) : d.toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
+    }
+    async function loadDashboard() {
+      const res = await fetch("/watches");
+      if (!res.ok) return;
+      const items = await res.json();
+      watchList.innerHTML = "";
+      for (const item of items) {
+        const plan = (item.plan || "free").toLowerCase();
+        const planClass = plan === "family" ? "badge-family" : "badge-free";
+        const planLabel = plan === "family" ? "Family" : "Free";
+        const breaches = item.breach_count ?? 0;
+        const jsEmail = encodeURIComponent(item.email);
+        const card = document.createElement("div");
+        card.className = "card email-card";
+        card.innerHTML = `
+          <div class="email-info">
+            <div class="email-header">
+              <span class="email-address">${escapeHtml(item.email)}</span>
+              ${item.verified ? '<span class="badge badge-verified">Verified</span>' : ""}
+              <span class="badge ${planClass}">${planLabel}</span>
+              ${breaches > 0 ? `<span class="badge badge-alert">${breaches} Breaches</span>` : ""}
+            </div>
+            <div class="meta">Breaches found: <strong>${breaches}</strong> &middot; Last scan: ${formatTimestamp(item.last_scan)}</div>
+          </div>
+          <div class="actions">
+            <button type="button" onclick="scanEmail('${jsEmail}')">Scan Now</button>
+            <button type="button" class="danger" onclick="deleteWatch('${jsEmail}')">Delete</button>
+          </div>`;
+        watchList.appendChild(card);
+      }
+    }
+    async function addEmail() {
+      const email = document.getElementById("emailInput").value.trim();
+      const plan = document.getElementById("planSelect").value;
+      if (!email) return;
+      const res = await fetch("/watches", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, plan }) });
+      const data = await res.json().catch(() => ({}));
+      statusMsg.textContent = res.ok ? (data.message || "Subscription confirmed!") : (data.detail || "Failed to add email.");
+      await loadDashboard();
+    }
+    async function scanEmail(encodedEmail) {
+      const email = decodeURIComponent(encodedEmail);
+      await fetch("/scans/email", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email }) });
+      statusMsg.textContent = `Scanned ${email}.`;
+      await loadDashboard();
+    }
+    async function deleteWatch(encodedEmail) {
+      const email = decodeURIComponent(encodedEmail);
+      const res = await fetch(`/watches/${encodeURIComponent(email)}`, { method: "DELETE" });
+      statusMsg.textContent = res.ok ? `Removed ${email} from watch list.` : `Could not remove ${email} (check delete route).`;
+      await loadDashboard();
+    }
+    async function runScheduledScan() {
+      const res = await fetch("/scans/scheduled/run", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      statusMsg.textContent = res.ok ? "Scheduled scan completed." : (data.detail || "Scheduled scan failed.");
+      await loadDashboard();
+    }
+    document.getElementById("addBtn").addEventListener("click", addEmail);
+    document.getElementById("runScheduledBtn").addEventListener("click", runScheduledScan);
+    document.getElementById("refreshBtn").addEventListener("click", loadDashboard);
+    loadDashboard();
+  </script>
+</body>
+</html>
