@@ -470,101 +470,143 @@ def get_dashboard() -> dict:
 @app.get("/ui", response_class=HTMLResponse)
 def dashboard_ui() -> str:
     return """
-    <!doctype html>
-    <html>
-    <head>
-      <meta charset="utf-8" />
-      <title>BreachAlert Dashboard</title>
-      <style>
-        body { font-family: Arial, sans-serif; max-width: 820px; margin: 32px auto; padding: 0 16px; background: #0f172a; color: #e2e8f0; }
-        .card { background: #1e293b; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
-        input, select, button { padding: 8px 12px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #fff; }
-        button { background: #2563eb; border: none; cursor: pointer; }
-        .badge { display: inline-block; padding: 3px 8px; border-radius: 999px; font-size: 12px; background: #334155; margin-right: 6px; }
-        .ok { background: #15803d; }
-        .warn { background: #b45309; }
-      </style>
-    </head>
-    <body>
-      <h1>BreachAlert Monitoring Dashboard</h1>
-      <div class="card">
-        <h3>Add & Verify Monitored Email</h3>
-        <input id="emailInput" type="email" placeholder="name@example.com" />
-        <select id="planInput">
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BreachAlert Dashboard</title>
+  <style>
+    :root {
+      --bg: #0b1120; --card: #111827; --border: #1f2937; --text: #f3f4f6;
+      --muted: #9ca3af; --primary: #3b82f6; --primary-hover: #2563eb;
+      --ok-bg: rgba(16,185,129,0.16); --ok-fg: #34d399;
+      --fam-bg: rgba(59,130,246,0.22); --fam-fg: #93c5fd;
+      --free-bg: rgba(148,163,184,0.18); --free-fg: #cbd5e1;
+      --warn-bg: rgba(245,158,11,0.16); --warn-fg: #fbbf24;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg); color: var(--text);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 32px 16px; line-height: 1.5;
+    }
+    .wrap { max-width: 900px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+    .top { display: flex; justify-content: space-between; align-items: center; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+    .top a { color: var(--muted); text-decoration: none; font-size: 14px; }
+    .top a:hover { color: var(--text); }
+    .panel { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    input, select {
+      background: #0f172a; color: var(--text); border: 1px solid #334155;
+      border-radius: 8px; padding: 10px 12px; font-size: 14px;
+    }
+    input { flex: 1; min-width: 220px; }
+    button {
+      background: var(--primary); color: #fff; border: 0; border-radius: 8px;
+      padding: 10px 16px; font-size: 14px; font-weight: 500; cursor: pointer;
+    }
+    button:hover { background: var(--primary-hover); }
+    .msg { margin-top: 10px; font-size: 13px; color: var(--ok-fg); }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 18px 20px; display: flex; justify-content: space-between;
+      align-items: center; flex-wrap: wrap; gap: 12px;
+    }
+    .meta { color: var(--muted); font-size: 13px; margin-top: 6px; }
+    .badges { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .badge { padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+    .ok { background: var(--ok-bg); color: var(--ok-fg); }
+    .warn { background: var(--warn-bg); color: var(--warn-fg); }
+    .plan-family { background: var(--fam-bg); color: var(--fam-fg); }
+    .plan-free { background: var(--free-bg); color: var(--free-fg); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="top">
+      <h1>BreachAlert Dashboard</h1>
+      <a href="/">Quick Check</a>
+    </div>
+    <div class="panel">
+      <div class="row">
+        <input id="watchEmail" type="email" placeholder="you@example.com" />
+        <select id="watchPlan">
           <option value="free">Free (1 email)</option>
           <option value="family">Family (5 emails)</option>
         </select>
-        <button onclick="addWatch()">Add Email</button>
-        <div id="watchMsg" style="margin-top:10px;"></div>
+        <button type="button" onclick="addWatch()">Add Email</button>
       </div>
-      <div class="card">
-        <button onclick="runScheduled()">Run Scheduled Scan</button>
-        <button onclick="loadDashboard()">Refresh Dashboard</button>
-      </div>
-      <div id="list"></div>
-      <script>
-        async function addWatch() {
-          const email = document.getElementById('emailInput').value;
-          const plan = document.getElementById('planInput').value;
-          const res = await fetch('/watch', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({email, plan})
-          });
-          const data = await res.json();
-          if (data.dev_verification_token) {
-            document.getElementById('watchMsg').innerHTML =
-              `Token: <code>${data.dev_verification_token}</code> <button onclick="verifyToken('${data.dev_verification_token}')">Confirm Ownership</button>`;
-          } else {
-            document.getElementById('watchMsg').textContent = data.detail || data.message;
-          }
-          loadDashboard();
-        }
-        async function verifyToken(token) {
-          await fetch('/watch/verify', {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({token})
-          });
-          document.getElementById('watchMsg').textContent = 'Subscription confirmed!';
-          loadDashboard();
-        }
-        async function scanEmail(email) {
-          await fetch('/scan/watched/' + encodeURIComponent(email), {method: 'POST'});
-          loadDashboard();
-        }
-        async function runScheduled() {
-          await fetch('/scans/scheduled/run', {method: 'POST'});
-          loadDashboard();
-        }
-        async function loadDashboard() {
-          const res = await fetch('/dashboard');
-          const data = await res.json();
-          const el = document.getElementById('list');
-          el.innerHTML = data.items.map(item => `
-            <div class="card">
-              <div><strong>${item.email}</strong>
-                <span class="badge ${item.is_verified ? 'ok' : 'warn'}">${item.is_verified ? 'Verified' : 'Pending'}</span>
-                <span class="badge">${item.plan}</span>
+      <div id="watchMsg" class="msg"></div>
+    </div>
+    <div class="panel row">
+      <button type="button" onclick="runScheduled()">Run Scheduled Scan</button>
+      <button type="button" onclick="loadDashboard()">Refresh Dashboard</button>
+    </div>
+    <div id="list" class="wrap" style="padding:0;"></div>
+  </div>
+  <script>
+    function fmtTime(val) {
+      if (!val) return "Pending";
+      const d = new Date(val);
+      return Number.isNaN(d.getTime()) ? String(val) : d.toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
+    }
+    function esc(v) {
+      return String(v ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+    }
+    async function loadDashboard() {
+      const res = await fetch("/dashboard");
+      if (!res.ok) return;
+      const data = await res.json();
+      const el = document.getElementById("list");
+      const items = data.items || [];
+      el.innerHTML = items.map(item => {
+        const plan = String(item.plan || "free").toLowerCase();
+        const planCls = plan === "family" ? "plan-family" : "plan-free";
+        const planLabel = plan === "family" ? "Family" : "Free";
+        const verCls = item.is_verified ? "ok" : "warn";
+        const verLabel = item.is_verified ? "Verified" : "Unverified";
+        const count = item.found_count ?? 0;
+        const scanned = fmtTime(item.last_checked_at || item.last_scan);
+        return `
+          <div class="card">
+            <div>
+              <div class="badges">
+                <strong>${esc(item.email)}</strong>
+                <span class="badge ${verCls}">${verLabel}</span>
+                <span class="badge ${planCls}">${planLabel}</span>
               </div>
-              <p>Breaches found: <strong>${item.found_count}</strong> | Last scan: ${item.last_scanned_at || 'Never'}</p>
-              ${item.is_verified
-                ? `<button onclick="scanEmail('${item.email}')">Scan Now</button>`
-                : (item.dev_verification_token
-                    ? `<button onclick="verifyToken('${item.dev_verification_token}')">Confirm Subscription</button>`
-                    : `<span>Verification sent via email</span>`)}
-              ${item.breaches.map(b => `
-                <div style="margin-top:10px;padding-top:10px;border-top:1px solid #334155;">
-                  <div><strong>${b.title}</strong> (${b.breach_date})</div>
-                  <div>Exposed: ${b.data_classes.join(', ')}</div>
-                  <ul>${b.actionable_advice.map(a => `<li>${a}</li>`).join('')}</ul>
-                </div>
-              `).join('')}
+              <div class="meta">Breaches found: <strong>${count}</strong> &middot; Last scan: ${esc(scanned)}</div>
             </div>
-          `).join('');
-        }
-        loadDashboard();
-      </script>
-    </body>
-    </html>
-    """
+            <button type="button" onclick="scanEmail('${encodeURIComponent(item.email)}')">Scan Now</button>
+          </div>`;
+      }).join("");
+    }
+    async function addWatch() {
+      const email = document.getElementById("watchEmail").value.trim();
+      const plan = document.getElementById("watchPlan").value;
+      if (!email) return;
+      const res = await fetch("/watches", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, plan })
+      });
+      const out = await res.json().catch(() => ({}));
+      document.getElementById("watchMsg").textContent = res.ok ? (out.message || "Subscription confirmed!") : (out.detail || "Could not add email.");
+      loadDashboard();
+    }
+    async function scanEmail(encEmail) {
+      const email = decodeURIComponent(encEmail);
+      await fetch("/scan/watched/" + encodeURIComponent(email), { method: "POST" });
+      loadDashboard();
+    }
+    async function runScheduled() {
+      await fetch("/scans/scheduled/run", { method: "POST" });
+      document.getElementById("watchMsg").textContent = "Scheduled scan completed.";
+      loadDashboard();
+    }
+    loadDashboard();
+  </script>
+</body>
+</html>
+"""
