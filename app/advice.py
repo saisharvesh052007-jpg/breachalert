@@ -1,38 +1,29 @@
-def build_actionable_advice(data_classes: list[str]) -> list[str]:
-    normalized = {item.strip().lower() for item in data_classes}
+from __future__ import annotations
+
+
+def build_actionable_advice(data_classes: list[str] | None) -> list[str]:
+    normalized = {str(item).strip().lower() for item in (data_classes or []) if str(item).strip()}
     advice: list[str] = []
 
-    if any("password" in item for item in normalized):
+    if any("password" in item or "credential" in item for item in normalized):
         advice.append(
-            "Passwords exposed: Change the password on the affected account immediately, "
-            "rotate it anywhere else you reused it, enable 2FA, and store unique passwords "
-            "in a Password Manager."
+            "Use a Password Manager to generate and store a unique replacement password immediately."
         )
 
-    if any("credit card" in item or "payment" in item or "bank" in item for item in normalized):
+    if any("credit" in item or "card" in item or "financial" in item or "bank" in item for item in normalized):
         advice.append(
-            "Financial/Credit card data exposed: Contact your bank or card issuer to freeze "
-            "or replace the card, consider freezing your credit report, and monitor recent "
-            "statements for unauthorized charges."
+            "Freeze your credit with bureaus, monitor statements closely, and replace exposed cards."
         )
 
-    if any("phone" in item or "sms" in item for item in normalized):
+    if any("phone" in item or "sms" in item or "mobile" in item for item in normalized):
         advice.append(
-            "Phone number exposed: Watch out for targeted phishing texts/calls and ask your "
-            "mobile carrier about a SIM-swap lock or PIN."
+            "Watch for SIM-swap and smishing attempts; move 2FA off SMS to an authenticator app."
         )
 
-    if any("dob" in item or "date of birth" in item or "address" in item or "ssn" in item for item in normalized):
+    if any("dob" in item or "birth" in item or "ssn" in item or "address" in item for item in normalized):
         advice.append(
-            "Personal identity details exposed: Be extra cautious of impersonation emails "
-            "or calls using your personal details and enable multi-factor authentication on "
-            "key accounts."
+            "Enable identity-theft alerts and scrutinize unsolicited account-recovery requests."
         )
 
-    if not advice:
-        advice.append(
-            "Email/account metadata exposed: Stay alert for phishing emails referencing this "
-            "service and verify sender addresses before clicking links or sharing credentials."
-        )
-
+    advice.append("Enable 2FA/MFA on the affected account and revoke active sessions.")
     return advice
