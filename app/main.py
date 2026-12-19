@@ -20,6 +20,7 @@ from app.logging_config import setup_logging
 from app.mailer import send_verification_email
 from app.scanner import scan_email_for_breaches
 from app.services.hibp_client import HIBPAuthError, HIBPClient, HIBPRateLimitError
+from app.services.password_client import PasswordClient
 
 init_db()
 
@@ -69,6 +70,10 @@ async def security_and_logging_middleware(request: Request, call_next):
 
 class ScanInput(BaseModel):
     email: EmailStr
+
+
+class PasswordInput(BaseModel):
+    password: str
 
 
 class WatchEmailInput(BaseModel):
@@ -174,6 +179,25 @@ async def check_breaches(email: EmailStr = Query(...)) -> dict:
         "breached": result.breached,
         "breaches": _format_breaches_with_advice(breaches_list),
         "warning": result.warning,
+    }
+
+
+@app.post("/passwords/check")
+async def check_password(payload: PasswordInput) -> dict:
+    if not payload.password:
+        raise HTTPException(status_code=400, detail="Password cannot be empty")
+
+    client = PasswordClient()
+    try:
+        result = await client.check_password(payload.password)
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="Could not contact password breach service") from exc
+
+    return {
+        "pwned": result.pwned,
+        "count": result.count,
+        "prefix": result.prefix,
+        "method": "k-anonymity (SHA-1 prefix)",
     }
 
 
@@ -513,15 +537,15 @@ def dashboard_ui() -> str:
               </div>
               <p>Breaches found: <strong>${item.found_count}</strong> | Last scan: ${item.last_scanned_at || 'Never'}</p>
               ${item.is_verified
-                ? `<button onclick="scanEmail('\${item.email}')">Scan Now</button>`
+                ? `<button onclick="scanEmail('${item.email}')">Scan Now</button>`
                 : (item.dev_verification_token
-                    ? `<button onclick="verifyToken('\${item.dev_verification_token}')">Confirm Subscription</button>`
+                    ? `<button onclick="verifyToken('${item.dev_verification_token}')">Confirm Subscription</button>`
                     : `<span>Verification sent via email</span>`)}
               ${item.breaches.map(b => `
                 <div style="margin-top:10px;padding-top:10px;border-top:1px solid #334155;">
                   <div><strong>${b.title}</strong> (${b.breach_date})</div>
-                  <div>Exposed: \${b.data_classes.join(', ')}</div>
-                  <ul>\${b.actionable_advice.map(a => `<li>${a}</li>`).join('')}</ul>
+                  <div>Exposed: ${b.data_classes.join(', ')}</div>
+                  <ul>${b.actionable_advice.map(a => `<li>${a}</li>`).join('')}</ul>
                 </div>
               `).join('')}
             </div>
