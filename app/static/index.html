@@ -130,7 +130,7 @@
         <button id="submitBtn" type="submit">Check</button>
       </form>
       <div class="history" id="history"></div>
-      <div class="hint">Tip: Press <b>Enter</b> to scan, <b>Esc</b> to clear. Uses your backend's free fallback when no HIBP key is set.</div>
+      <div class="hint">Tip: Press <b>Enter</b> to scan, <b>Esc</b> to clear. Uses XposedOrNot free analytics when no HIBP key is set.</div>
 
       <div class="status" id="status">
         <div class="banner">
@@ -185,8 +185,9 @@
       statusEl.style.display = "block";
       resultsEl.innerHTML = "";
       const breaches = Array.isArray(data.breaches) ? data.breaches : [];
-      const mode = data.mode || "fallback";
-      modePill.textContent = mode === "live" ? "Live HIBP" : "Fallback mode";
+      const mode = data.mode || "xposedornot";
+      const isLiveHibp = mode === "hibp" || mode === "live";
+      modePill.textContent = isLiveHibp ? "Live HIBP" : "Live XposedOrNot";
 
       if (data.error) {
         titleEl.textContent = data.error;
@@ -198,7 +199,7 @@
 
       if (breaches.length === 0) {
         titleEl.textContent = "No breaches found";
-        subEl.textContent = `${email} · ${mode === "live" ? "Verified via HIBP" : "Local fallback (no API key)"}`;
+        subEl.textContent = `${email} · ${isLiveHibp ? "Verified via HIBP" : "Verified via XposedOrNot"}`;
         badgeEl.className = "badge ok";
         badgeEl.textContent = "Clean";
         return;

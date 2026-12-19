@@ -138,14 +138,14 @@ async def check_breaches(email: EmailStr = Query(...)) -> dict:
     cached = get_cached_scan(normalized)
     if cached is not None:
         client = HIBPClient()
-        mode = "live" if client.has_api_key else "fallback"
+        mode = "hibp" if client.has_api_key else "xposedornot"
         return {
             "email": normalized,
             "mode": mode,
             "cache_hit": True,
             "breached": len(cached) > 0,
             "breaches": _format_breaches_with_advice(cached),
-            "warning": None if client.has_api_key else "HIBP_API_KEY not configured; returning cached fallback response.",
+            "warning": None if client.has_api_key else "Checked via XposedOrNot free analytics API (cached).",
         }
 
     client = HIBPClient()
@@ -166,9 +166,10 @@ async def check_breaches(email: EmailStr = Query(...)) -> dict:
     if result.mode == "live":
         set_cached_scan(normalized, breaches_list, ttl_seconds=CACHE_TTL_SECONDS)
 
+    resolved_mode = "hibp" if client.has_api_key else "xposedornot"
     return {
         "email": result.email,
-        "mode": result.mode,
+        "mode": resolved_mode,
         "cache_hit": False,
         "breached": result.breached,
         "breaches": _format_breaches_with_advice(breaches_list),
@@ -512,15 +513,15 @@ def dashboard_ui() -> str:
               </div>
               <p>Breaches found: <strong>${item.found_count}</strong> | Last scan: ${item.last_scanned_at || 'Never'}</p>
               ${item.is_verified
-                ? `<button onclick="scanEmail('${item.email}')">Scan Now</button>`
+                ? `<button onclick="scanEmail('\${item.email}')">Scan Now</button>`
                 : (item.dev_verification_token
-                    ? `<button onclick="verifyToken('${item.dev_verification_token}')">Confirm Subscription</button>`
+                    ? `<button onclick="verifyToken('\${item.dev_verification_token}')">Confirm Subscription</button>`
                     : `<span>Verification sent via email</span>`)}
               ${item.breaches.map(b => `
                 <div style="margin-top:10px;padding-top:10px;border-top:1px solid #334155;">
                   <div><strong>${b.title}</strong> (${b.breach_date})</div>
-                  <div>Exposed: ${b.data_classes.join(', ')}</div>
-                  <ul>${b.actionable_advice.map(a => `<li>${a}</li>`).join('')}</ul>
+                  <div>Exposed: \${b.data_classes.join(', ')}</div>
+                  <ul>\${b.actionable_advice.map(a => `<li>${a}</li>`).join('')}</ul>
                 </div>
               `).join('')}
             </div>
