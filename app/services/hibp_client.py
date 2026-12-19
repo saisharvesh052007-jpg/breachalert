@@ -28,6 +28,14 @@ class HIBPAuthError(PermissionError):
     pass
 
 
+def _parse_xposed_data(raw_data: Any) -> list[str]:
+    if isinstance(raw_data, list):
+        return [str(x).strip() for x in raw_data if str(x).strip()]
+    if isinstance(raw_data, str) and raw_data.strip():
+        return [item.strip() for item in raw_data.split(";") if item.strip()]
+    return []
+
+
 class HIBPClient:
     def __init__(
         self,
@@ -53,17 +61,11 @@ class HIBPClient:
         include_unverified: bool = True,
     ) -> HIBPBreachCheckResult:
         normalized_email = email.strip().lower()
+        encoded_email = quote(normalized_email, safe="")
 
         if not self.has_api_key:
-            return HIBPBreachCheckResult(
-                email=normalized_email,
-                mode="fallback",
-                breached=False,
-                breaches=[],
-                warning="HIBP_API_KEY not configured; returning fallback response.",
-            )
+            return await self._check_via_xposedornot_analytics(normalized_email, encoded_email)
 
-        encoded_email = quote(normalized_email, safe="")
         url = f"{self.base_url}/breachedaccount/{encoded_email}"
         params = {
             "truncateResponse": str(truncate_response).lower(),
@@ -108,4 +110,59 @@ class HIBPClient:
             mode="live",
             breached=len(breaches) > 0,
             breaches=breaches,
+        )
+
+    async def _check_via_xposedornot_analytics(
+        self, normalized_email: str, encoded_email: str
+    ) -> HIBPBreachCheckResult:
+        url = f"https://api.xposedornot.com/v1/breach-analytics?email={encoded_email}"
+        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+            response = await client.get(url, headers={"User-Agent": self.user_agent})
+
+        if response.status_code == 404:
+            return HIBPBreachCheckResult(
+                email=normalized_email,
+                mode="live",
+                breached=False,
+                breaches=[],
+                warning="Checked via XposedOrNot free analytics API.",
+            )
+
+        if response.status_code == 429:
+            raise HIBPRateLimitError(
+                2,
+                "XposedOrNot rate limit hit (2 req/sec). Please wait a moment and retry.",
+            )
+
+        response.raise_for_status()
+        payload = response.json() if response.content else {}
+
+        exposed = payload.get("ExposedBreaches") if isinstance(payload, dict) else None
+        details = (
+            exposed.get("breaches_details", [])
+            if isinstance(exposed, dict)
+            else []
+        )
+
+        formatted: list[dict[str, Any]] = []
+        for item in details:
+            if not isinstance(item, dict):
+                continue
+            name = item.get("breach") or "Unknown Breach"
+            formatted.append(
+                {
+                    "Name": name,
+                    "Title": name,
+                    "Domain": item.get("domain") or "",
+                    "BreachDate": str(item.get("xposed_date") or ""),
+                    "DataClasses": _parse_xposed_data(item.get("xposed_data")),
+                }
+            )
+
+        return HIBPBreachCheckResult(
+            email=normalized_email,
+            mode="live",
+            breached=len(formatted) > 0,
+            breaches=formatted,
+            warning="Checked via XposedOrNot free analytics API.",
         )
