@@ -53,9 +53,40 @@
       padding: 18px;
       box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
     }
+    .tabs {
+      display: inline-flex;
+      gap: 6px;
+      padding: 4px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      margin-bottom: 14px;
+    }
+    .tab {
+      background: transparent;
+      color: var(--muted);
+      border: 0;
+      border-radius: 8px;
+      padding: 7px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .tab.active {
+      background: var(--text);
+      color: var(--bg);
+    }
     form { display: flex; gap: 10px; }
-    input[type="email"] {
+    .input-wrap {
       flex: 1;
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+    input[type="email"],
+    input[type="password"],
+    input[type="text"] {
+      width: 100%;
       background: var(--panel-2);
       color: var(--text);
       border: 1px solid var(--border);
@@ -64,8 +95,22 @@
       font-size: 15px;
       outline: none;
     }
-    input[type="email"]:focus { border-color: var(--accent); }
-    button {
+    input.has-toggle { padding-right: 68px; }
+    input:focus { border-color: var(--accent); }
+    .toggle-btn {
+      position: absolute;
+      right: 8px;
+      background: transparent;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 5px 9px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .toggle-btn:hover { color: var(--text); border-color: #374151; }
+    .submit-btn {
       background: var(--text);
       color: var(--bg);
       border: 0;
@@ -76,8 +121,8 @@
       cursor: pointer;
       transition: transform 0.08s ease, opacity 0.15s ease;
     }
-    button:active { transform: scale(0.98); }
-    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .submit-btn:active { transform: scale(0.98); }
+    .submit-btn:disabled { opacity: 0.55; cursor: not-allowed; }
     .history { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
     .chip {
       font-size: 12px;
@@ -86,6 +131,7 @@
       border: 1px solid var(--border);
       border-radius: 999px;
       padding: 5px 10px;
+      cursor: pointer;
     }
     .chip:hover { color: var(--text); border-color: #374151; }
     .status { margin-top: 16px; display: none; }
@@ -125,12 +171,22 @@
     </header>
 
     <div class="card">
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab active" id="tabEmail" role="tab" aria-selected="true">Email Check</button>
+        <button type="button" class="tab" id="tabPassword" role="tab" aria-selected="false">Password Check</button>
+      </div>
+
       <form id="checkForm">
-        <input id="emailInput" type="email" placeholder="Check one email (e.g. name@example.com)" required autofocus />
-        <button id="submitBtn" type="submit">Check</button>
+        <div class="input-wrap">
+          <input id="emailInput" type="email" placeholder="Check one email (e.g. name@example.com)" required autofocus />
+          <input id="passwordInput" class="has-toggle" type="password" placeholder="Enter password to check exposure" autocomplete="off" style="display:none;" />
+          <button type="button" class="toggle-btn" id="togglePwBtn" style="display:none;">Show</button>
+        </div>
+        <button class="submit-btn" id="submitBtn" type="submit">Check</button>
       </form>
+
       <div class="history" id="history"></div>
-      <div class="hint">Tip: Press <b>Enter</b> to scan, <b>Esc</b> to clear. Uses XposedOrNot free analytics when no HIBP key is set.</div>
+      <div class="hint" id="hintText">Tip: Press <b>Enter</b> to scan, <b>Esc</b> to clear. Uses XposedOrNot free analytics when no HIBP key is set.</div>
 
       <div class="status" id="status">
         <div class="banner">
@@ -146,9 +202,14 @@
   </div>
 
   <script>
+    const tabEmail = document.getElementById("tabEmail");
+    const tabPassword = document.getElementById("tabPassword");
     const form = document.getElementById("checkForm");
-    const input = document.getElementById("emailInput");
-    const btn = document.getElementById("submitBtn");
+    const emailInput = document.getElementById("emailInput");
+    const passwordInput = document.getElementById("passwordInput");
+    const togglePwBtn = document.getElementById("togglePwBtn");
+    const submitBtn = document.getElementById("submitBtn");
+    const hintText = document.getElementById("hintText");
     const statusEl = document.getElementById("status");
     const titleEl = document.getElementById("summaryTitle");
     const subEl = document.getElementById("summarySub");
@@ -158,11 +219,44 @@
     const modePill = document.getElementById("modePill");
 
     const CACHE_KEY = "breachalert_recent_v1";
+    let activeTab = "email";
     let cache = {};
     try {
       cache = JSON.parse(localStorage.getItem(CACHE_KEY) || "{}");
     } catch (_) {
       cache = {};
+    }
+
+    function setTab(tab) {
+      activeTab = tab;
+      const isEmail = tab === "email";
+      tabEmail.classList.toggle("active", isEmail);
+      tabPassword.classList.toggle("active", !isEmail);
+      tabEmail.setAttribute("aria-selected", String(isEmail));
+      tabPassword.setAttribute("aria-selected", String(!isEmail));
+
+      emailInput.style.display = isEmail ? "block" : "none";
+      emailInput.required = isEmail;
+      passwordInput.style.display = isEmail ? "none" : "block";
+      passwordInput.required = !isEmail;
+      togglePwBtn.style.display = isEmail ? "none" : "block";
+      historyEl.style.display = isEmail ? "flex" : "none";
+
+      statusEl.style.display = "none";
+      resultsEl.innerHTML = "";
+
+      if (isEmail) {
+        modePill.textContent = "Ready";
+        hintText.innerHTML = "Tip: Press <b>Enter</b> to scan, <b>Esc</b> to clear. Uses XposedOrNot free analytics when no HIBP key is set.";
+        emailInput.focus();
+      } else {
+        passwordInput.value = "";
+        passwordInput.type = "password";
+        togglePwBtn.textContent = "Show";
+        modePill.textContent = "k-Anonymity";
+        hintText.innerHTML = "Privacy: Only the first 5 SHA-1 characters leave the client. Passwords are never saved or cached.";
+        passwordInput.focus();
+      }
     }
 
     function renderHistory() {
@@ -174,14 +268,15 @@
         chip.className = "chip";
         chip.textContent = em;
         chip.addEventListener("click", () => {
-          input.value = em;
-          runCheck(em);
+          setTab("email");
+          emailInput.value = em;
+          runEmailCheck(em);
         });
         historyEl.appendChild(chip);
       }
     }
 
-    function renderPayload(email, data) {
+    function renderEmailPayload(email, data) {
       statusEl.style.display = "block";
       resultsEl.innerHTML = "";
       const breaches = Array.isArray(data.breaches) ? data.breaches : [];
@@ -228,43 +323,126 @@
       }
     }
 
-    async function runCheck(rawEmail) {
+    function renderPasswordPayload(data) {
+      statusEl.style.display = "block";
+      resultsEl.innerHTML = "";
+      modePill.textContent = "k-Anonymity";
+
+      if (data.error) {
+        titleEl.textContent = data.error;
+        subEl.textContent = "Password check failed";
+        badgeEl.className = "badge warn";
+        badgeEl.textContent = "Notice";
+        return;
+      }
+
+      if (data.pwned) {
+        const count = Number(data.count || 0).toLocaleString();
+        titleEl.textContent = `Seen ${count} time${data.count === 1 ? "" : "s"} in breaches`;
+        subEl.textContent = "Rotate this password immediately and avoid reusing it.";
+        badgeEl.className = "badge bad";
+        badgeEl.textContent = "Exposed";
+      } else {
+        titleEl.textContent = "Not found in Pwned Passwords";
+        subEl.textContent = "No known exposure match; still use a unique password manager entry.";
+        badgeEl.className = "badge ok";
+        badgeEl.textContent = "Clean";
+      }
+
+      const div = document.createElement("div");
+      div.className = "item";
+      div.innerHTML = `
+        <div class="item-top">
+          <span>Lookup Method</span>
+          <span class="meta">${data.method || "k-anonymity (SHA-1 prefix)"}</span>
+        </div>
+        <div class="meta">SHA-1 Prefix Sent: <code>${data.prefix || ""}</code></div>
+      `;
+      resultsEl.appendChild(div);
+    }
+
+    async function runEmailCheck(rawEmail) {
       const email = rawEmail.trim().toLowerCase();
       if (!email) return;
 
       if (cache[email]) {
-        renderPayload(email, cache[email]);
+        renderEmailPayload(email, cache[email]);
       }
 
-      btn.disabled = true;
-      btn.textContent = "Checking…";
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Checking…";
       try {
         const res = await fetch(`/breaches/check?email=${encodeURIComponent(email)}`);
         const data = await res.json();
         if (!res.ok) {
-          renderPayload(email, { error: data.detail || `Request failed (${res.status})` });
+          renderEmailPayload(email, { error: data.detail || `Request failed (${res.status})` });
         } else {
           cache[email] = data;
           localStorage.setItem(CACHE_KEY, JSON.stringify(cache));
           renderHistory();
-          renderPayload(email, data);
+          renderEmailPayload(email, data);
         }
       } catch (_) {
-        renderPayload(email, { error: "Could not reach backend API. Is uvicorn running?" });
+        renderEmailPayload(email, { error: "Could not reach backend API. Is uvicorn running?" });
       } finally {
-        btn.disabled = false;
-        btn.textContent = "Check";
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Check";
       }
     }
 
+    async function runPasswordCheck(password) {
+      if (!password) return;
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Checking…";
+      try {
+        const res = await fetch("/passwords/check", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ password }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          renderPasswordPayload({ error: data.detail || `Request failed (${res.status})` });
+        } else {
+          renderPasswordPayload(data);
+        }
+      } catch (_) {
+        renderPasswordPayload({ error: "Could not reach backend API. Is uvicorn running?" });
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Check";
+      }
+    }
+
+    tabEmail.addEventListener("click", () => setTab("email"));
+    tabPassword.addEventListener("click", () => setTab("password"));
+
+    togglePwBtn.addEventListener("click", () => {
+      const hidden = passwordInput.type === "password";
+      passwordInput.type = hidden ? "text" : "password";
+      togglePwBtn.textContent = hidden ? "Hide" : "Show";
+      passwordInput.focus();
+    });
+
     form.addEventListener("submit", (e) => {
       e.preventDefault();
-      runCheck(input.value);
+      if (activeTab === "email") {
+        runEmailCheck(emailInput.value);
+      } else {
+        runPasswordCheck(passwordInput.value);
+      }
     });
+
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
-        input.value = "";
-        input.focus();
+        if (activeTab === "email") {
+          emailInput.value = "";
+          emailInput.focus();
+        } else {
+          passwordInput.value = "";
+          passwordInput.focus();
+        }
       }
     });
 
