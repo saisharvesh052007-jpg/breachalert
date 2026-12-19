@@ -1,0 +1,21 @@
+name: Nightly Breach Scan
+
+on:
+  schedule:
+    - cron: "0 2 * * *" # 02:00 UTC daily
+  workflow_dispatch:
+
+jobs:
+  scheduled-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install httpx
+      - name: Run scheduled scan against deployed API
+        if: ${{ vars.BREACHALERT_URL != '' }}
+        env:
+          BREACHALERT_URL: ${{ vars.BREACHALERT_URL }}
+        run: python scripts/scheduled_scan.py
