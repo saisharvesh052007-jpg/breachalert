@@ -1,452 +1,294 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BreachAlert</title>
+  <title>BreachAlert Dashboard</title>
   <style>
     :root {
-      --bg: #0b0f17;
-      --panel: #111827;
-      --panel-2: #0f172a;
-      --border: #1f2937;
+      --bg: #0b1120;
+      --card: #111827;
+      --card-border: #1f2937;
       --text: #f3f4f6;
       --muted: #9ca3af;
-      --accent: #38bdf8;
-      --ok: #10b981;
-      --warn: #f59e0b;
-      --bad: #ef4444;
-      --radius: 14px;
+      --primary: #3b82f6;
+      --primary-hover: #2563eb;
+      --success-bg: rgba(16, 185, 129, 0.15);
+      --success-text: #34d399;
+      --family-bg: rgba(59, 130, 246, 0.18);
+      --family-text: #60a5fa;
+      --free-bg: rgba(148, 163, 184, 0.18);
+      --free-text: #cbd5e1;
+      --danger-bg: rgba(239, 68, 68, 0.15);
+      --danger-text: #f87171;
     }
-    * { box-sizing: border-box; }
-    body {
+
+    * {
+      box-sizing: border-box;
       margin: 0;
-      min-height: 100vh;
-      background: radial-gradient(900px 500px at 50% -10%, rgba(56, 189, 248, 0.12), transparent), var(--bg);
-      color: var(--text);
-      font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-      display: grid;
-      place-items: start center;
-      padding: 48px 16px;
+      padding: 0;
     }
-    .wrap { width: 100%; max-width: 680px; }
-    header {
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.5;
+      padding: 32px 16px;
+    }
+
+    .container {
+      max-width: 860px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .header {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 20px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--card-border);
     }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; letter-spacing: -0.02em; }
-    .dot { width: 9px; height: 9px; border-radius: 999px; background: var(--accent); box-shadow: 0 0 14px var(--accent); }
-    .pill {
-      font-size: 12px;
+
+    .header a {
       color: var(--muted);
-      background: var(--panel);
-      border: 1px solid var(--border);
-      padding: 5px 10px;
-      border-radius: 999px;
+      text-decoration: none;
+      font-size: 14px;
     }
+
+    .header a:hover {
+      color: var(--text);
+    }
+
     .card {
-      background: #101622;
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 18px;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 20px;
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
     }
-    .tabs {
-      display: inline-flex;
-      gap: 6px;
-      padding: 4px;
-      background: var(--panel-2);
-      border: 1px solid var(--border);
-      border-radius: 11px;
+
+    .card h2 {
+      font-size: 18px;
+      font-weight: 600;
       margin-bottom: 14px;
     }
-    .tab {
-      background: transparent;
-      color: var(--muted);
-      border: 0;
-      border-radius: 8px;
-      padding: 7px 14px;
-      font-size: 13px;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    .tab.active {
-      background: var(--text);
-      color: var(--bg);
-    }
-    form { display: flex; gap: 10px; }
-    .input-wrap {
-      flex: 1;
-      position: relative;
+
+    .row {
       display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
       align-items: center;
     }
+
     input[type="email"],
-    input[type="password"],
-    input[type="text"] {
-      width: 100%;
-      background: var(--panel-2);
+    input[type="text"],
+    select {
+      background: #0f172a;
       color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 13px 14px;
-      font-size: 15px;
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 14px;
       outline: none;
     }
-    input.has-toggle { padding-right: 68px; }
-    input:focus { border-color: var(--accent); }
-    .toggle-btn {
-      position: absolute;
-      right: 8px;
-      background: transparent;
-      color: var(--muted);
-      border: 1px solid var(--border);
-      border-radius: 7px;
-      padding: 5px 9px;
-      font-size: 12px;
-      font-weight: 600;
-      cursor: pointer;
+
+    input[type="email"],
+    input[type="text"] {
+      flex: 1;
+      min-width: 220px;
     }
-    .toggle-btn:hover { color: var(--text); border-color: #374151; }
-    .submit-btn {
-      background: var(--text);
-      color: var(--bg);
-      border: 0;
-      border-radius: 10px;
-      padding: 0 18px;
-      font-weight: 600;
+
+    input:focus,
+    select:focus {
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
+    }
+
+    button {
+      background: var(--primary);
+      color: #ffffff;
+      border: none;
+      border-radius: 8px;
+      padding: 10px 16px;
       font-size: 14px;
+      font-weight: 500;
       cursor: pointer;
-      transition: transform 0.08s ease, opacity 0.15s ease;
+      transition: background 0.15s ease;
     }
-    .submit-btn:active { transform: scale(0.98); }
-    .submit-btn:disabled { opacity: 0.55; cursor: not-allowed; }
-    .history { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-    .chip {
-      font-size: 12px;
-      color: var(--muted);
-      background: transparent;
-      border: 1px solid var(--border);
-      border-radius: 999px;
-      padding: 5px 10px;
-      cursor: pointer;
+
+    button:hover {
+      background: var(--primary-hover);
     }
-    .chip:hover { color: var(--text); border-color: #374151; }
-    .status { margin-top: 16px; display: none; }
-    .banner {
+
+    button.secondary {
+      background: #1e293b;
+      border: 1px solid #334155;
+      color: var(--text);
+    }
+
+    button.secondary:hover {
+      background: #334155;
+    }
+
+    .status-msg {
+      margin-top: 12px;
+      font-size: 13px;
+      color: var(--success-text);
+    }
+
+    .email-item {
       display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .email-header {
+      display: flex;
+      flex-wrap: wrap;
       align-items: center;
-      justify-content: space-between;
-      padding: 14px 16px;
-      border-radius: 12px;
-      border: 1px solid var(--border);
-      background: var(--panel-2);
-      margin-bottom: 12px;
+      gap: 8px;
     }
-    .badge { font-size: 12px; font-weight: 600; padding: 4px 9px; border-radius: 999px; }
-    .ok { color: var(--ok); background: rgba(16, 185, 129, 0.12); }
-    .warn { color: var(--warn); background: rgba(245, 158, 11, 0.12); }
-    .bad { color: var(--bad); background: rgba(239, 68, 68, 0.12); }
-    .list { display: grid; gap: 10px; }
-    .item {
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 14px;
-      background: var(--panel-2);
+
+    .email-address {
+      font-weight: 600;
+      font-size: 15px;
+      margin-right: 4px;
     }
-    .item-top { display: flex; justify-content: space-between; gap: 12px; font-weight: 600; }
-    .meta { color: var(--muted); font-size: 12.5px; margin-top: 6px; }
-    .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-    .tag { font-size: 11.5px; color: var(--muted); border: 1px solid var(--border); padding: 3px 8px; border-radius: 6px; }
-    .hint { color: var(--muted); font-size: 12.5px; margin-top: 10px; }
+
+    .meta {
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: capitalize;
+    }
+
+    .badge-verified {
+      background: var(--success-bg);
+      color: var(--success-text);
+    }
+
+    .badge-family {
+      background: var(--family-bg);
+      color: var(--family-text);
+    }
+
+    .badge-free {
+      background: var(--free-bg);
+      color: var(--free-text);
+    }
+
+    .badge-alert {
+      background: var(--danger-bg);
+      color: var(--danger-text);
+    }
   </style>
 </head>
 <body>
-  <div class="wrap">
-    <header>
-      <div class="brand"><span class="dot"></span>BreachAlert</div>
-      <div class="pill" id="modePill">Ready</div>
-    </header>
+  <div class="container">
+    <div class="header">
+      <h1>BreachAlert Dashboard</h1>
+      <a href="/">← Back to Quick Check</a>
+    </div>
 
     <div class="card">
-      <div class="tabs" role="tablist">
-        <button type="button" class="tab active" id="tabEmail" role="tab" aria-selected="true">Email Check</button>
-        <button type="button" class="tab" id="tabPassword" role="tab" aria-selected="false">Password Check</button>
+      <h2>Add & Verify Monitored Email</h2>
+      <div class="row">
+        <input id="emailInput" type="email" placeholder="you@example.com" />
+        <select id="planSelect">
+          <option value="free">Free (1 email)</option>
+          <option value="family">Family (5 emails)</option>
+        </select>
+        <button id="addBtn" type="button">Add Email</button>
       </div>
+      <div id="statusMsg" class="status-msg"></div>
+    </div>
 
-      <form id="checkForm">
-        <div class="input-wrap">
-          <input id="emailInput" type="email" placeholder="Check one email (e.g. name@example.com)" required autofocus />
-          <input id="passwordInput" class="has-toggle" type="password" placeholder="Enter password to check exposure" autocomplete="off" style="display:none;" />
-          <button type="button" class="toggle-btn" id="togglePwBtn" style="display:none;">Show</button>
-        </div>
-        <button class="submit-btn" id="submitBtn" type="submit">Check</button>
-      </form>
-
-      <div class="history" id="history"></div>
-      <div class="hint" id="hintText">Tip: Press <b>Enter</b> to scan, <b>Esc</b> to clear. Uses XposedOrNot free analytics when no HIBP key is set.</div>
-
-      <div class="status" id="status">
-        <div class="banner">
-          <div>
-            <div id="summaryTitle" style="font-weight:600;"></div>
-            <div id="summarySub" class="meta" style="margin-top:2px;"></div>
-          </div>
-          <span id="summaryBadge" class="badge"></span>
-        </div>
-        <div class="list" id="results"></div>
+    <div class="card">
+      <div class="row">
+        <button id="runScheduledBtn" type="button">Run Scheduled Scan</button>
+        <button id="refreshBtn" class="secondary" type="button">Refresh Dashboard</button>
       </div>
     </div>
+
+    <div id="watchList" class="container" style="padding:0;"></div>
   </div>
 
   <script>
-    const tabEmail = document.getElementById("tabEmail");
-    const tabPassword = document.getElementById("tabPassword");
-    const form = document.getElementById("checkForm");
-    const emailInput = document.getElementById("emailInput");
-    const passwordInput = document.getElementById("passwordInput");
-    const togglePwBtn = document.getElementById("togglePwBtn");
-    const submitBtn = document.getElementById("submitBtn");
-    const hintText = document.getElementById("hintText");
-    const statusEl = document.getElementById("status");
-    const titleEl = document.getElementById("summaryTitle");
-    const subEl = document.getElementById("summarySub");
-    const badgeEl = document.getElementById("summaryBadge");
-    const resultsEl = document.getElementById("results");
-    const historyEl = document.getElementById("history");
-    const modePill = document.getElementById("modePill");
+    const statusMsg = document.getElementById("statusMsg");
+    const watchList = document.getElementById("watchList");
 
-    const CACHE_KEY = "breachalert_recent_v1";
-    let activeTab = "email";
-    let cache = {};
-    try {
-      cache = JSON.parse(localStorage.getItem(CACHE_KEY) || "{}");
-    } catch (_) {
-      cache = {};
-    }
-
-    function setTab(tab) {
-      activeTab = tab;
-      const isEmail = tab === "email";
-      tabEmail.classList.toggle("active", isEmail);
-      tabPassword.classList.toggle("active", !isEmail);
-      tabEmail.setAttribute("aria-selected", String(isEmail));
-      tabPassword.setAttribute("aria-selected", String(!isEmail));
-
-      emailInput.style.display = isEmail ? "block" : "none";
-      emailInput.required = isEmail;
-      passwordInput.style.display = isEmail ? "none" : "block";
-      passwordInput.required = !isEmail;
-      togglePwBtn.style.display = isEmail ? "none" : "block";
-      historyEl.style.display = isEmail ? "flex" : "none";
-
-      statusEl.style.display = "none";
-      resultsEl.innerHTML = "";
-
-      if (isEmail) {
-        modePill.textContent = "Ready";
-        hintText.innerHTML = "Tip: Press <b>Enter</b> to scan, <b>Esc</b> to clear. Uses XposedOrNot free analytics when no HIBP key is set.";
-        emailInput.focus();
-      } else {
-        passwordInput.value = "";
-        passwordInput.type = "password";
-        togglePwBtn.textContent = "Show";
-        modePill.textContent = "k-Anonymity";
-        hintText.innerHTML = "Privacy: Only the first 5 SHA-1 characters leave the client. Passwords are never saved or cached.";
-        passwordInput.focus();
-      }
-    }
-
-    function renderHistory() {
-      const emails = Object.keys(cache).slice(-6).reverse();
-      historyEl.innerHTML = "";
-      for (const em of emails) {
-        const chip = document.createElement("button");
-        chip.type = "button";
-        chip.className = "chip";
-        chip.textContent = em;
-        chip.addEventListener("click", () => {
-          setTab("email");
-          emailInput.value = em;
-          runEmailCheck(em);
-        });
-        historyEl.appendChild(chip);
-      }
-    }
-
-    function renderEmailPayload(email, data) {
-      statusEl.style.display = "block";
-      resultsEl.innerHTML = "";
-      const breaches = Array.isArray(data.breaches) ? data.breaches : [];
-      const mode = data.mode || "xposedornot";
-      const isLiveHibp = mode === "hibp" || mode === "live";
-      modePill.textContent = isLiveHibp ? "Live HIBP" : "Live XposedOrNot";
-
-      if (data.error) {
-        titleEl.textContent = data.error;
-        subEl.textContent = email;
-        badgeEl.className = "badge warn";
-        badgeEl.textContent = "Notice";
-        return;
-      }
-
-      if (breaches.length === 0) {
-        titleEl.textContent = "No breaches found";
-        subEl.textContent = `${email} · ${isLiveHibp ? "Verified via HIBP" : "Verified via XposedOrNot"}`;
-        badgeEl.className = "badge ok";
-        badgeEl.textContent = "Clean";
-        return;
-      }
-
-      titleEl.textContent = `${breaches.length} breach${breaches.length > 1 ? "es" : ""} found`;
-      subEl.textContent = `${email} · Rotate password & enable 2FA`;
-      badgeEl.className = "badge bad";
-      badgeEl.textContent = "Exposed";
-
-      for (const b of breaches) {
-        const div = document.createElement("div");
-        div.className = "item";
-        const tags = (b.data_classes || b.DataClasses || [])
-          .map((t) => `<span class="tag">${t}</span>`)
-          .join("");
-        div.innerHTML = `
-          <div class="item-top">
-            <span>${b.title || b.Title || b.name || b.Name || "Breach"}</span>
-            <span class="meta">${b.breach_date || b.BreachDate || ""}</span>
+    async function loadDashboard() {
+      const res = await fetch("/watches");
+      if (!res.ok) return;
+      const items = await res.json();
+      watchList.innerHTML = "";
+      for (const item of items) {
+        const plan = (item.plan || "free").toLowerCase();
+        const planClass = plan === "family" ? "badge-family" : "badge-free";
+        const breaches = item.breach_count ?? 0;
+        const card = document.createElement("div");
+        card.className = "card email-item";
+        card.innerHTML = `
+          <div class="email-header">
+            <span class="email-address">${item.email}</span>
+            ${item.verified ? '<span class="badge badge-verified">Verified</span>' : ""}
+            <span class="badge ${planClass}">${plan}</span>
+            ${breaches > 0 ? `<span class="badge badge-alert">${breaches} Breaches</span>` : ""}
           </div>
-          <div class="meta">${b.domain || b.Domain || ""}</div>
-          <div class="tags">${tags}</div>
+          <div class="meta">Breaches found: ${breaches} | Last scan: ${item.last_scan || "Pending"}</div>
+          <div class="row">
+            <button type="button" onclick="scanEmail('${item.email}')">Scan Now</button>
+          </div>
         `;
-        resultsEl.appendChild(div);
+        watchList.appendChild(card);
       }
     }
 
-    function renderPasswordPayload(data) {
-      statusEl.style.display = "block";
-      resultsEl.innerHTML = "";
-      modePill.textContent = "k-Anonymity";
-
-      if (data.error) {
-        titleEl.textContent = data.error;
-        subEl.textContent = "Password check failed";
-        badgeEl.className = "badge warn";
-        badgeEl.textContent = "Notice";
-        return;
-      }
-
-      if (data.pwned) {
-        const count = Number(data.count || 0).toLocaleString();
-        titleEl.textContent = `Seen ${count} time${data.count === 1 ? "" : "s"} in breaches`;
-        subEl.textContent = "Rotate this password immediately and avoid reusing it.";
-        badgeEl.className = "badge bad";
-        badgeEl.textContent = "Exposed";
-      } else {
-        titleEl.textContent = "Not found in Pwned Passwords";
-        subEl.textContent = "No known exposure match; still use a unique password manager entry.";
-        badgeEl.className = "badge ok";
-        badgeEl.textContent = "Clean";
-      }
-
-      const div = document.createElement("div");
-      div.className = "item";
-      div.innerHTML = `
-        <div class="item-top">
-          <span>Lookup Method</span>
-          <span class="meta">${data.method || "k-anonymity (SHA-1 prefix)"}</span>
-        </div>
-        <div class="meta">SHA-1 Prefix Sent: <code>${data.prefix || ""}</code></div>
-      `;
-      resultsEl.appendChild(div);
-    }
-
-    async function runEmailCheck(rawEmail) {
-      const email = rawEmail.trim().toLowerCase();
+    async function addEmail() {
+      const email = document.getElementById("emailInput").value.trim();
+      const plan = document.getElementById("planSelect").value;
       if (!email) return;
-
-      if (cache[email]) {
-        renderEmailPayload(email, cache[email]);
-      }
-
-      submitBtn.disabled = true;
-      submitBtn.textContent = "Checking…";
-      try {
-        const res = await fetch(`/breaches/check?email=${encodeURIComponent(email)}`);
-        const data = await res.json();
-        if (!res.ok) {
-          renderEmailPayload(email, { error: data.detail || `Request failed (${res.status})` });
-        } else {
-          cache[email] = data;
-          localStorage.setItem(CACHE_KEY, JSON.stringify(cache));
-          renderHistory();
-          renderEmailPayload(email, data);
-        }
-      } catch (_) {
-        renderEmailPayload(email, { error: "Could not reach backend API. Is uvicorn running?" });
-      } finally {
-        submitBtn.disabled = false;
-        submitBtn.textContent = "Check";
-      }
+      const res = await fetch("/watches", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, plan })
+      });
+      const data = await res.json().catch(() => ({}));
+      statusMsg.textContent = res.ok ? (data.message || "Subscription confirmed!") : (data.detail || "Failed to add email.");
+      await loadDashboard();
     }
 
-    async function runPasswordCheck(password) {
-      if (!password) return;
-
-      submitBtn.disabled = true;
-      submitBtn.textContent = "Checking…";
-      try {
-        const res = await fetch("/passwords/check", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ password }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          renderPasswordPayload({ error: data.detail || `Request failed (${res.status})` });
-        } else {
-          renderPasswordPayload(data);
-        }
-      } catch (_) {
-        renderPasswordPayload({ error: "Could not reach backend API. Is uvicorn running?" });
-      } finally {
-        submitBtn.disabled = false;
-        submitBtn.textContent = "Check";
-      }
+    async function scanEmail(email) {
+      await fetch("/scans/email", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email })
+      });
+      await loadDashboard();
     }
 
-    tabEmail.addEventListener("click", () => setTab("email"));
-    tabPassword.addEventListener("click", () => setTab("password"));
+    async function runScheduledScan() {
+      const res = await fetch("/scans/scheduled/run", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      statusMsg.textContent = res.ok ? "Scheduled scan completed." : (data.detail || "Scheduled scan failed.");
+      await loadDashboard();
+    }
 
-    togglePwBtn.addEventListener("click", () => {
-      const hidden = passwordInput.type === "password";
-      passwordInput.type = hidden ? "text" : "password";
-      togglePwBtn.textContent = hidden ? "Hide" : "Show";
-      passwordInput.focus();
-    });
-
-    form.addEventListener("submit", (e) => {
-      e.preventDefault();
-      if (activeTab === "email") {
-        runEmailCheck(emailInput.value);
-      } else {
-        runPasswordCheck(passwordInput.value);
-      }
-    });
-
-    document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") {
-        if (activeTab === "email") {
-          emailInput.value = "";
-          emailInput.focus();
-        } else {
-          passwordInput.value = "";
-          passwordInput.focus();
-        }
-      }
-    });
-
-    renderHistory();
+    document.getElementById("addBtn").addEventListener("click", addEmail);
+    document.getElementById("runScheduledBtn").addEventListener("click", runScheduledScan);
+    document.getElementById("refreshBtn").addEventListener("click", loadDashboard);
+    loadDashboard();
   </script>
 </body>
 </html>
