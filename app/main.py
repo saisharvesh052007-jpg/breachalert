@@ -17,7 +17,7 @@ from app.cache import get_cached_scan, set_cached_scan
 from app.config import settings
 from app.database import get_connection, init_db
 from app.logging_config import setup_logging
-from app.mailer import send_verification_email
+from app.mailer import send_breach_alert_email, send_verification_email
 from app.scanner import scan_email_for_breaches
 from app.services.hibp_client import HIBPAuthError, HIBPClient, HIBPRateLimitError
 from app.services.password_client import PasswordClient
@@ -266,8 +266,11 @@ def add_watched_email(payload: WatchEmailInput) -> dict:
                 response["dev_verification_token"] = row["verification_token"]
             return response
 
-        total_count = conn.execute("SELECT COUNT(*) AS cnt FROM watched_emails").fetchone()["cnt"]
-        if total_count >= max_allowed:
+        plan_count = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM watched_emails WHERE COALESCE(plan, 'free') = ?",
+            (plan,),
+        ).fetchone()["cnt"]
+        if plan_count >= max_allowed:
             raise HTTPException(
                 status_code=403,
                 detail=f"{plan.capitalize()} plan allows up to {max_allowed} monitored email(s).",
@@ -383,12 +386,18 @@ async def run_scheduled_scans() -> dict:
 
     with get_connection() as conn:
         rows = conn.execute(
-            "SELECT id, email FROM watched_emails WHERE is_verified = 1 ORDER BY id ASC"
+            """
+            SELECT id, email, COALESCE(plan, 'free') AS plan
+            FROM watched_emails
+            WHERE is_verified = 1 AND COALESCE(plan, 'free') = 'family'
+            ORDER BY id ASC
+            """
         ).fetchall()
 
     results: list[dict] = []
     for row in rows:
         email = row["email"]
+        plan = row["plan"]
         try:
             raw_list, cache_hit = await _scan_with_24h_cache(email)
             with get_connection() as conn:
@@ -401,9 +410,12 @@ async def run_scheduled_scans() -> dict:
                     (now_iso, json.dumps(raw_list), row["id"]),
                 )
                 conn.commit()
+            if raw_list:
+                send_breach_alert_email(email, raw_list, plan=plan)
             results.append(
                 {
                     "email": email,
+                    "plan": plan,
                     "cache_hit": cache_hit,
                     "found_count": len(raw_list),
                     "breaches": _format_breaches_with_advice(raw_list),
