@@ -1,46 +1,62 @@
+import json
 import logging
 import os
-import smtplib
-from email.message import EmailMessage
+import urllib.error
+import urllib.request
 from typing import Any
 
 logger = logging.getLogger("breachalert.mailer")
 
+RESEND_ENDPOINT = "https://api.resend.com/emails"
 
-def _smtp_config() -> dict[str, str]:
+
+def _resend_config() -> dict[str, str]:
     return {
-        "host": os.getenv("SMTP_HOST", "").strip(),
-        "port": os.getenv("SMTP_PORT", "587").strip(),
-        "user": os.getenv("SMTP_USER", "").strip(),
-        "password": os.getenv("SMTP_PASS", "").strip(),
-        "from_email": (os.getenv("FROM_EMAIL") or os.getenv("SMTP_USER") or "").strip(),
+        "api_key": os.getenv("RESEND_API_KEY", "").strip(),
+        "from_email": (os.getenv("FROM_EMAIL") or "onboarding@resend.dev").strip(),
     }
 
 
-def _send_mail(to_email: str, subject: str, body: str, fallback_note: str = "") -> bool:
-    cfg = _smtp_config()
-    if not (cfg["host"] and cfg["user"] and cfg["password"] and cfg["from_email"]):
-        logger.info("SMTP not configured for %s. %s", to_email, fallback_note)
+def _send_mail(to_email: str, subject: str, text: str, fallback_note: str = "") -> bool:
+    cfg = _resend_config()
+    if not cfg["api_key"]:
+        logger.info("RESEND_API_KEY not set for %s. %s", to_email, fallback_note)
         return False
 
-    msg = EmailMessage()
-    msg["Subject"] = subject
-    msg["From"] = cfg["from_email"]
-    msg["To"] = to_email
-    msg.set_content(body)
+    payload = json.dumps(
+        {
+            "from": cfg["from_email"],
+            "to": [to_email],
+            "subject": subject,
+            "text": text,
+        }
+    ).encode("utf-8")
+
+    req = urllib.request.Request(
+        RESEND_ENDPOINT,
+        data=payload,
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {cfg['api_key']}",
+            "Content-Type": "application/json",
+            "User-Agent": "breachalert/1.0",
+        },
+    )
 
     try:
-        port = int(cfg["port"] or "587")
-        with smtplib.SMTP(cfg["host"], port, timeout=15) as server:
-            server.ehlo()
-            server.starttls()
-            server.ehlo()
-            server.login(cfg["user"], cfg["password"])
-            server.send_message(msg)
-        logger.info("Email sent via SMTP to %s", to_email)
-        return True
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            status = getattr(resp, "status", 200)
+            if 200 <= status < 300:
+                logger.info("Email sent via Resend to %s", to_email)
+                return True
+            logger.warning("Resend returned status %s for %s. %s", status, to_email, fallback_note)
+            return False
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        logger.warning("Resend HTTP %s for %s: %s. %s", exc.code, to_email, body, fallback_note)
+        return False
     except Exception as exc:
-        logger.warning("SMTP send failed for %s (%s). %s", to_email, exc, fallback_note)
+        logger.warning("Resend send failed for %s (%s). %s", to_email, exc, fallback_note)
         return False
 
 
@@ -69,7 +85,4 @@ def send_breach_alert_email(to_email: str, breaches: list[Any], plan: str = "fre
 
 class Mailer:
     def send_verification(self, to_email: str, verify_url: str, plan: str = "free") -> bool:
-        return send_verification_email(to_email, verify_url, plan=plan)
-
-    def send_breach_alert(self, to_email: str, breaches: list[Any], plan: str = "free") -> bool:
-        return send_breach_alert_email(to_email, breaches, plan=plan)
+        return send_verification_email
