@@ -586,13 +586,24 @@ def dashboard_ui() -> str:
       const email = document.getElementById("watchEmail").value.trim();
       const plan = document.getElementById("watchPlan").value;
       if (!email) return;
-      const res = await fetch("/watches", {
+      let res = await fetch("/watches", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, plan })
       });
+      if (res.status === 404) {
+        res = await fetch("/watch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, plan })
+        });
+      }
       const out = await res.json().catch(() => ({}));
-      document.getElementById("watchMsg").textContent = res.ok ? (out.message || "Subscription confirmed!") : (out.detail || "Could not add email.");
+      const msgEl = document.getElementById("watchMsg");
+      msgEl.style.color = res.ok ? "var(--ok-fg)" : "#f87171";
+      msgEl.textContent = res.ok
+        ? (out.message || "Subscription confirmed!")
+        : (out.detail || `Request failed (${res.status})`);
       loadDashboard();
     }
     async function scanEmail(encEmail) {
