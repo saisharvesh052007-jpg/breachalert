@@ -1,0 +1,14 @@
+[
+  {
+    "id": "a1",
+    "user_id": "u1",
+    "email": "alex@example.test",
+    "verified": true
+  },
+  {
+    "id": "a2",
+    "user_id": "u1",
+    "email": "sam@example.test",
+    "verified": false
+  }
+]
