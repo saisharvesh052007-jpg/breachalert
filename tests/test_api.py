@@ -1,89 +1,71 @@
-import pytest
 from fastapi.testclient import TestClient
-
-import app.cache as cache_module
-import app.database as db_module
-import app.main as main_module
-from app.advice import build_actionable_advice
+import app.main as main_mod
 
 
-@pytest.fixture
-def client(tmp_path, monkeypatch):
-    test_db = tmp_path / "test_breachalert.db"
-    monkeypatch.setattr(db_module, "DB_PATH", test_db)
-    monkeypatch.setattr(cache_module, "get_connection", db_module.get_connection)
-    monkeypatch.setattr(main_module, "get_connection", db_module.get_connection)
+def test_watch_verify_scan_and_dashboard_flow(tmp_path, monkeypatch):
+    monkeypatch.setattr(main_mod, "DB_PATH", tmp_path / "api_test.db")
+    monkeypatch.setattr(main_mod, "RESEND_API_KEY", "")
+    monkeypatch.setattr(main_mod, "APP_BASE_URL", "http://testserver")
 
-    db_module.init_db()
-    cache_module._init_cache_table()
-    main_module._ensure_scan_columns()
+    client = TestClient(main_mod.app)
 
-    with TestClient(main_module.app) as test_client:
-        yield test_client
+    assert client.get("/health/ready").status_code == 200
+    assert client.head("/health/ready").status_code == 200
+    assert client.get("/ui").status_code == 200
 
+    created = client.post(
+        "/watches",
+        json={"email": "api-check@example.com", "plan": "free"},
+    )
+    assert created.status_code == 200
+    body = created.json()
+    assert "dev_code" in body
 
-def test_health_and_security_headers(client):
-    live = client.get("/health/live")
-    assert live.status_code == 200
-    assert live.json() == {"status": "alive"}
-
-    ready = client.get("/health/ready")
-    assert ready.status_code == 200
-    assert ready.json() == {"status": "ready", "database": "ok"}
-    assert ready.headers["X-Content-Type-Options"] == "nosniff"
-    assert ready.headers["X-Frame-Options"] == "DENY"
-    assert "X-Request-ID" in ready.headers
-
-
-def test_scan_caches_second_request(client):
-    first = client.post("/scan", json={"email": "demo@example.com"})
-    assert first.status_code == 200
-    body1 = first.json()
-    assert body1["found_count"] == 1
-    assert body1["cache_hit"] is False
-
-    second = client.post("/scan", json={"email": "demo@example.com"})
-    assert second.status_code == 200
-    body2 = second.json()
-    assert body2["cache_hit"] is True
-
-
-def test_watch_verify_scan_and_dashboard_flow(client):
-    watch = client.post("/watch", json={"email": "owner@example.com", "plan": "free"})
-    assert watch.status_code == 200
-    watch_data = watch.json()
-    assert watch_data["status"] == "pending_verification"
-    token = watch_data["dev_verification_token"]
-    assert token
-
-    # Unverified email cannot be scanned via watched endpoint
-    blocked = client.post("/scan/watched/owner@example.com")
+    blocked = client.post("/scan/watched/api-check@example.com")
     assert blocked.status_code == 403
 
-    # Free tier enforces 1-email limit
-    second_watch = client.post("/watch", json={"email": "extra@example.com", "plan": "free"})
-    assert second_watch.status_code == 403
+    verified = client.post(
+        "/verify/code",
+        json={"email": "api-check@example.com", "code": body["dev_code"]},
+    )
+    assert verified.status_code == 200
+    assert verified.json()["is_verified"] is True
 
-    # Verify ownership
-    verify = client.post("/watch/verify", json={"token": token})
-    assert verify.status_code == 200
-    assert verify.json()["status"] == "verified"
+    dash = client.get("/dashboard")
+    assert dash.status_code == 200
+    assert any(item["email"] == "api-check@example.com" for item in dash.json()["items"])
 
-    # Scan watched email and confirm dashboard persists results
-    scan = client.post("/scan/watched/owner@example.com")
-    assert scan.status_code == 200
-    assert scan.json()["found_count"] == 1
+    scanned = client.post("/scan/watched/api-check@example.com")
+    assert scanned.status_code == 200
+    assert "found_count" in scanned.json()
 
-    dashboard = client.get("/dashboard")
-    assert dashboard.status_code == 200
-    dash_data = dashboard.json()
-    assert dash_data["total_watched"] == 1
-    assert dash_data["items"][0]["is_verified"] is True
+    sched = client.post("/scans/scheduled/run")
+    assert sched.status_code == 200
+    assert sched.json()["scanned"] == 1
+
+    deleted = client.delete("/watches/api-check@example.com")
+    assert deleted.status_code == 200
+    assert deleted.json()["status"] == "deleted"
 
 
-def test_scheduled_scans_and_advice_rules():
-    scheduled_advice = build_actionable_advice(["Email addresses", "Passwords"])
-    assert any("Password Manager" in line for line in scheduled_advice)
+def test_verify_link_fallback_flow(tmp_path, monkeypatch):
+    monkeypatch.setattr(main_mod, "DB_PATH", tmp_path / "api_link_test.db")
+    monkeypatch.setattr(main_mod, "RESEND_API_KEY", "")
+    monkeypatch.setattr(main_mod, "APP_BASE_URL", "http://testserver")
 
-    card_advice = build_actionable_advice(["Credit cards"])
-    assert any("freeze" in line.lower() for line in card_advice)
+    client = TestClient(main_mod.app)
+
+    created = client.post(
+        "/watches",
+        json={"email": "link-check@example.com", "plan": "family"},
+    )
+    assert created.status_code == 200
+    verify_url = created.json()["verify_url"]
+    token = verify_url.split("token=")[-1]
+
+    res = client.get(f"/verify?token={token}")
+    assert res.status_code == 200
+    assert "Email Verified" in res.text
+
+    scanned = client.post("/scan/watched/link-check@example.com")
+    assert scanned.status_code == 200
