@@ -6,7 +6,7 @@ import os
 import sqlite3
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +22,7 @@ APP_BASE_URL = os.getenv("APP_BASE_URL", "https://breachalert-f24n.onrender.com"
 RESEND_API_KEY = os.getenv("RESEND_API_KEY", "").strip()
 FROM_EMAIL = (os.getenv("FROM_EMAIL") or "onboarding@resend.dev").strip()
 VERIFY_SECRET = os.getenv("VERIFY_SECRET", "change-me-in-render-env")
+OTP_TTL_MINUTES = 15
 
 PLAN_LIMITS = {"free": 1, "family": 5}
 
@@ -33,13 +34,28 @@ class WatchCreate(BaseModel):
     plan: str = "free"
 
 
+class CodeVerifyRequest(BaseModel):
+    email: EmailStr
+    code: str
+
+
+def _now_utc() -> datetime:
+    return datetime.now(timezone.utc)
+
+
 def _now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return _now_utc().isoformat()
 
 
 def _token_for(email: str) -> str:
     norm = email.strip().lower()
     return hmac.new(VERIFY_SECRET.encode("utf-8"), norm.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+
+
+def _otp_for(email: str, nonce: str) -> str:
+    msg = f"{email.strip().lower()}:{nonce}".encode("utf-8")
+    digest = hmac.new(VERIFY_SECRET.encode("utf-8"), msg, hashlib.sha256).hexdigest()
+    return f"{int(digest[:8], 16) % 1_000_000:06d}"
 
 
 def _connect() -> sqlite3.Connection:
@@ -52,29 +68,42 @@ def _connect() -> sqlite3.Connection:
             plan TEXT NOT NULL DEFAULT 'free',
             is_verified INTEGER NOT NULL DEFAULT 0,
             verify_token TEXT NOT NULL,
+            otp_hash TEXT NOT NULL DEFAULT '',
+            otp_expires_at TEXT,
             found_count INTEGER NOT NULL DEFAULT 0,
             last_checked_at TEXT,
             created_at TEXT NOT NULL
         )
         """
     )
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(watches)").fetchall()}
+    if "otp_hash" not in cols:
+        conn.execute("ALTER TABLE watches ADD COLUMN otp_hash TEXT NOT NULL DEFAULT ''")
+    if "otp_expires_at" not in cols:
+        conn.execute("ALTER TABLE watches ADD COLUMN otp_expires_at TEXT")
     conn.commit()
     return conn
 
 
-def _send_verification_email(to_email: str, verify_url: str, plan: str) -> tuple[bool, str]:
+def _hash_code(email: str, code: str) -> str:
+    norm = f"{email.strip().lower()}:{code.strip()}"
+    return hashlib.sha256(norm.encode("utf-8")).hexdigest()
+
+
+def _send_verification_email(to_email: str, verify_url: str, code: str, plan: str) -> tuple[bool, str]:
     if not RESEND_API_KEY:
-        logger.info("RESEND_API_KEY not set; verify URL for %s: %s", to_email, verify_url)
-        return False, "Email API not configured; use the direct verification link below."
+        logger.info("RESEND_API_KEY not set; code=%s url=%s for %s", code, verify_url, to_email)
+        return False, f"Email API not configured. Dev code: {code}"
 
     payload = json.dumps(
         {
             "from": FROM_EMAIL,
             "to": [to_email],
-            "subject": "Confirm your BreachAlert monitoring subscription",
+            "subject": f"Your BreachAlert verification code: {code}",
             "text": (
-                f"Hi,\n\nConfirm your {plan.title()} plan subscription for {to_email}:\n"
-                f"{verify_url}\n\nIf you did not request this, ignore this email."
+                f"Hi,\n\nYour {plan.title()} plan verification code for {to_email} is: {code}\n"
+                f"It expires in {OTP_TTL_MINUTES} minutes.\n\n"
+                f"Or verify via link: {verify_url}\n"
             ),
         }
     ).encode("utf-8")
@@ -93,17 +122,17 @@ def _send_verification_email(to_email: str, verify_url: str, plan: str) -> tuple
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
             if 200 <= getattr(resp, "status", 200) < 300:
-                logger.info("Verification email sent via Resend to %s", to_email)
-                return True, "Verification email sent. Check Inbox and Spam."
+                logger.info("Verification code email sent via Resend to %s", to_email)
+                return True, "Verification code sent. Check Inbox and Spam."
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")
         logger.warning("Resend HTTP %s for %s: %s", exc.code, to_email, detail)
-        return False, f"Resend rejected delivery ({exc.code}). Use the direct verification link below."
+        return False, f"Resend rejected delivery ({exc.code}). Check Render logs or use link below."
     except Exception as exc:
         logger.warning("Resend error for %s: %s", to_email, exc)
-        return False, "Email delivery timed out. Use the direct verification link below."
+        return False, "Email delivery timed out. Use the verification link below."
 
-    return False, "Email not delivered; use the direct verification link below."
+    return False, "Email not delivered; use the verification link below."
 
 
 def _run_breach_check(email: str) -> int:
@@ -130,20 +159,17 @@ a{color:#60a5fa}</style></head>
 def get_dashboard() -> dict[str, Any]:
     with _connect() as conn:
         rows = conn.execute("SELECT * FROM watches ORDER BY created_at DESC").fetchall()
-    items = []
-    for r in rows:
-        email = r["email"]
-        verify_url = f"{APP_BASE_URL}/verify?token={r['verify_token']}"
-        items.append(
-            {
-                "email": email,
-                "plan": r["plan"],
-                "is_verified": bool(r["is_verified"]),
-                "found_count": r["found_count"],
-                "last_checked_at": r["last_checked_at"],
-                "verify_url": verify_url,
-            }
-        )
+    items = [
+        {
+            "email": r["email"],
+            "plan": r["plan"],
+            "is_verified": bool(r["is_verified"]),
+            "found_count": r["found_count"],
+            "last_checked_at": r["last_checked_at"],
+            "verify_url": f"{APP_BASE_URL}/verify?token={r['verify_token']}",
+        }
+        for r in rows
+    ]
     return {"items": items}
 
 
@@ -154,7 +180,12 @@ def create_watch(payload: WatchCreate) -> dict[str, Any]:
     if plan not in PLAN_LIMITS:
         raise HTTPException(status_code=400, detail="Plan must be 'free' or 'family'.")
 
+    now = _now_utc()
+    nonce = now.isoformat()
     token = _token_for(email)
+    code = _otp_for(email, nonce)
+    otp_hash = _hash_code(email, code)
+    expires_at = (now + timedelta(minutes=OTP_TTL_MINUTES)).isoformat()
     verify_url = f"{APP_BASE_URL}/verify?token={token}"
 
     with _connect() as conn:
@@ -164,22 +195,56 @@ def create_watch(payload: WatchCreate) -> dict[str, Any]:
             raise HTTPException(status_code=400, detail=f"{plan.title()} plan limit reached.")
         conn.execute(
             """
-            INSERT INTO watches (email, plan, is_verified, verify_token, found_count, last_checked_at, created_at)
-            VALUES (?, ?, 0, ?, 0, NULL, ?)
-            ON CONFLICT(email) DO UPDATE SET plan=excluded.plan, verify_token=excluded.verify_token
+            INSERT INTO watches (
+                email, plan, is_verified, verify_token, otp_hash, otp_expires_at,
+                found_count, last_checked_at, created_at
+            )
+            VALUES (?, ?, 0, ?, ?, ?, 0, NULL, ?)
+            ON CONFLICT(email) DO UPDATE SET
+                plan=excluded.plan,
+                verify_token=excluded.verify_token,
+                otp_hash=excluded.otp_hash,
+                otp_expires_at=excluded.otp_expires_at
             """,
-            (email, plan, token, _now_iso()),
+            (email, plan, token, otp_hash, expires_at, now.isoformat()),
         )
         conn.commit()
 
-    sent, status_msg = _send_verification_email(email, verify_url, plan)
-    return {
+    sent, status_msg = _send_verification_email(email, verify_url, code, plan)
+    resp: dict[str, Any] = {
         "email": email,
         "plan": plan,
         "sent": sent,
         "verify_url": verify_url,
+        "expires_in_minutes": OTP_TTL_MINUTES,
         "message": f"{status_msg} Link: {verify_url}",
     }
+    if not RESEND_API_KEY:
+        resp["dev_code"] = code
+    return resp
+
+
+@app.post("/verify/code")
+def verify_code(payload: CodeVerifyRequest) -> dict[str, Any]:
+    email = payload.email.strip().lower()
+    code = payload.code.strip()
+    if len(code) != 6 or not code.isdigit():
+        raise HTTPException(status_code=400, detail="Enter a valid 6-digit verification code.")
+
+    with _connect() as conn:
+        row = conn.execute("SELECT * FROM watches WHERE email = ?", (email,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Watched email not found.")
+        if not row["otp_expires_at"] or datetime.fromisoformat(row["otp_expires_at"]) < _now_utc():
+            raise HTTPException(status_code=400, detail="Verification code expired. Re-add email for a new code.")
+        if not hmac.compare_digest(row["otp_hash"], _hash_code(email, code)):
+            raise HTTPException(status_code=400, detail="Invalid verification code.")
+        conn.execute(
+            "UPDATE watches SET is_verified = 1, otp_hash = '', otp_expires_at = NULL WHERE email = ?",
+            (email,),
+        )
+        conn.commit()
+    return {"email": email, "is_verified": True}
 
 
 def _verify_token_html(raw_token: str | None) -> str:
@@ -193,7 +258,10 @@ def _verify_token_html(raw_token: str | None) -> str:
         if not row:
             return """<!DOCTYPE html><html><body style="background:#0b1120;color:#f3f4f6;font-family:system-ui;padding:40px">
             <h2>Invalid or expired verification link</h2><p><a href="/ui" style="color:#60a5fa">Return to Dashboard</a></p></body></html>"""
-        conn.execute("UPDATE watches SET is_verified = 1 WHERE verify_token = ?", (lookup,))
+        conn.execute(
+            "UPDATE watches SET is_verified = 1, otp_hash = '', otp_expires_at = NULL WHERE verify_token = ?",
+            (lookup,),
+        )
         conn.commit()
         email = row["email"]
 
@@ -292,6 +360,7 @@ def dashboard_ui(request: Request) -> str:
       border-radius: 8px; padding: 10px 12px; font-size: 14px;
     }
     input { flex: 1; min-width: 220px; }
+    input.otp { max-width: 140px; min-width: 120px; letter-spacing: 0.18em; }
     input:-webkit-autofill {
       -webkit-box-shadow: 0 0 0 100px #0f172a inset !important;
       -webkit-text-fill-color: #f3f4f6 !important;
@@ -317,7 +386,7 @@ def dashboard_ui(request: Request) -> str:
     .warn { background: var(--warn-bg); color: var(--warn-fg); }
     .plan-family { background: var(--fam-bg); color: var(--fam-fg); }
     .plan-free { background: var(--free-bg); color: var(--free-fg); }
-    .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   </style>
 </head>
 <body>
@@ -333,7 +402,7 @@ def dashboard_ui(request: Request) -> str:
           <option value="free">Free (1 email)</option>
           <option value="family">Family (5 emails)</option>
         </select>
-        <button type="button" onclick="addWatch()">Add &amp; Send Verification</button>
+        <button type="button" onclick="addWatch()">Send 6-Digit Code</button>
       </div>
       <div id="watchMsg" class="msg"></div>
     </div>
@@ -371,9 +440,14 @@ def dashboard_ui(request: Request) -> str:
         const verLabel = item.is_verified ? "Verified" : "Unverified";
         const count = item.found_count ?? 0;
         const enc = encodeURIComponent(item.email);
-        const verifyBtn = item.is_verified
+        const idSafe = btoa(unescape(encodeURIComponent(item.email))).replace(/=/g, "");
+        const verifyControls = item.is_verified
           ? ""
-          : `<a href="${esc(item.verify_url)}" target="_blank" style="text-decoration:none"><button type="button" class="verify">Verify Link</button></a>`;
+          : `
+            <input id="otp-${idSafe}" class="otp" type="text" maxlength="6" placeholder="6-digit OTP" />
+            <button type="button" class="verify" onclick="verifyOtp('${enc}', 'otp-${idSafe}')">Verify Code</button>
+            <a href="${esc(item.verify_url)}" target="_blank" style="text-decoration:none"><button type="button" class="secondary">Link</button></a>
+          `;
         return `
           <div class="card">
             <div>
@@ -385,7 +459,7 @@ def dashboard_ui(request: Request) -> str:
               <div class="meta">Breaches found: <strong>${count}</strong> &middot; Last scan: ${esc(fmtTime(item.last_checked_at))}</div>
             </div>
             <div class="actions">
-              ${verifyBtn}
+              ${verifyControls}
               <button type="button" onclick="scanEmail('${enc}')">Scan Now</button>
               <button type="button" class="danger" onclick="deleteWatch('${enc}')">Delete</button>
             </div>
@@ -402,7 +476,20 @@ def dashboard_ui(request: Request) -> str:
         body: JSON.stringify({ email, plan })
       });
       const out = await res.json().catch(() => ({}));
-      setMsg(res.ok ? (out.message || "Verification link generated.") : (out.detail || "Failed to add email."), !res.ok);
+      const devNote = out.dev_code ? ` (Dev OTP: ${out.dev_code})` : "";
+      setMsg(res.ok ? ((out.message || "Code sent.") + devNote) : (out.detail || "Failed to add email."), !res.ok);
+      loadDashboard();
+    }
+    async function verifyOtp(enc, inputId) {
+      const email = decodeURIComponent(enc);
+      const code = document.getElementById(inputId).value.trim();
+      const res = await fetch("/verify/code", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, code })
+      });
+      const out = await res.json().catch(() => ({}));
+      setMsg(res.ok ? `${email} verified via OTP.` : (out.detail || "OTP verification failed."), !res.ok);
       loadDashboard();
     }
     async function scanEmail(enc) {
