@@ -74,3 +74,46 @@ def find_new_breaches(
         for b in current_breaches
         if f"{str(b.get('name', '')).strip().lower()}|{str(b.get('breach_date', '')).strip().lower()}" not in seen
     ]
+
+def ensure_v11_columns(conn: sqlite3.Connection) -> None:
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(watches)").fetchall()}
+    additions = {
+        "phone_e164": "TEXT",
+        "sms_enabled": "INTEGER DEFAULT 0",
+        "last_scanned_at": "TEXT",
+    }
+    for col, ddl in additions.items():
+        if col not in cols:
+            conn.execute(f"ALTER TABLE watches ADD COLUMN {col} {ddl}")
+    conn.commit()
+
+def set_watch_sms(db_path: str, email: str, phone_e164: str | None, sms_enabled: bool) -> None:
+    with sqlite3.connect(db_path) as conn:
+        ensure_v11_columns(conn)
+        conn.execute(
+            "UPDATE watches SET phone_e164 = ?, sms_enabled = ? WHERE lower(email) = lower(?)",
+            (phone_e164, 1 if sms_enabled else 0, email),
+        )
+        conn.commit()
+
+def mark_watch_scanned(db_path: str, email: str, timestamp: str) -> None:
+    with sqlite3.connect(db_path) as conn:
+        ensure_v11_columns(conn)
+        conn.execute(
+            "UPDATE watches SET last_scanned_at = ? WHERE lower(email) = lower(?)",
+            (timestamp, email),
+        )
+        conn.commit()
+
+def list_verified_watches(db_path: str, plan: str | None = None) -> list[dict]:
+    with sqlite3.connect(db_path) as conn:
+        conn.row_factory = sqlite3.Row
+        ensure_v11_columns(conn)
+        if plan:
+            rows = conn.execute(
+                "SELECT * FROM watches WHERE verified = 1 AND lower(plan) = lower(?)",
+                (plan,),
+            ).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM watches WHERE verified = 1").fetchall()
+        return [dict(r) for r in rows]

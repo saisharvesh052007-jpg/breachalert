@@ -769,3 +769,55 @@ def head_root():
 @app.head("/health/ready")
 def head_health_ready():
     return Response(status_code=200)
+
+from datetime import datetime, timezone
+from fastapi import Header, HTTPException
+from pydantic import BaseModel
+from app.sms import normalize_phone, send_breach_sms
+from app.database import list_verified_watches, mark_watch_scanned, set_watch_sms
+
+class SmsConfigRequest(BaseModel):
+    phone_e164: str | None = None
+    sms_enabled: bool = False
+
+@app.patch("/watches/{email}/sms")
+def update_watch_sms(email: str, payload: SmsConfigRequest):
+    db_path = os.getenv("BREACHALERT_DB", "breachalert.db")
+    watches = list_verified_watches(db_path)
+    match = next((w for w in watches if w.get("email", "").lower() == email.lower()), None)
+    if not match:
+        raise HTTPException(status_code=404, detail="Verified watch not found")
+    if payload.sms_enabled and (match.get("plan") or "").lower() != "family":
+        raise HTTPException(status_code=400, detail="SMS alerts require the Family plan")
+    phone = normalize_phone(payload.phone_e164) if payload.sms_enabled else normalize_phone(payload.phone_e164)
+    if payload.sms_enabled and not phone:
+        raise HTTPException(status_code=400, detail="Provide a valid E.164 phone number (e.g. +919876543210)")
+    set_watch_sms(db_path, email, phone, payload.sms_enabled)
+    return {"email": email, "phone_e164": phone, "sms_enabled": payload.sms_enabled}
+
+@app.post("/jobs/daily-scan")
+def run_daily_scan(x_cron_secret: str | None = Header(default=None)):
+    expected = os.getenv("CRON_SECRET", "").strip()
+    if not expected or x_cron_secret != expected:
+        raise HTTPException(status_code=401, detail="Invalid cron secret")
+    db_path = os.getenv("BREACHALERT_DB", "breachalert.db")
+    targets = list_verified_watches(db_path, plan="family")
+    now_iso = datetime.now(timezone.utc).isoformat()
+    scanned = 0
+    sms_sent = 0
+    errors = []
+    for watch in targets:
+        email = watch["email"]
+        try:
+            scan_fn = globals().get("scan_watched_email")
+            if callable(scan_fn):
+                scan_fn(email)
+            mark_watch_scanned(db_path, email, now_iso)
+            scanned += 1
+            if watch.get("sms_enabled"):
+                sms_res = send_breach_sms(watch.get("phone_e164"), email, [])
+                if sms_res.get("sent"):
+                    sms_sent += 1
+        except Exception as exc:
+            errors.append({"email": email, "error": str(exc)})
+    return {"scanned": scanned, "sms_sent": sms_sent, "errors": errors, "ran_at": now_iso}
