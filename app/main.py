@@ -761,3 +761,11 @@ def dashboard_ui(request: Request) -> str:
   </script>
 </body>
 </html>"""
+
+@app.head("/")
+def head_root():
+    return Response(status_code=200)
+
+@app.head("/health/ready")
+def head_health_ready():
+    return Response(status_code=200)
