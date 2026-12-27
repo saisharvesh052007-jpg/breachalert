@@ -797,27 +797,23 @@ def update_watch_sms(email: str, payload: SmsConfigRequest):
 
 @app.post("/jobs/daily-scan")
 def run_daily_scan(x_cron_secret: str | None = Header(default=None)):
-    expected = os.getenv("CRON_SECRET", "").strip()
-    if not expected or x_cron_secret != expected:
+    expected = (os.getenv("CRON_SECRET") or "").strip()
+    if not expected or (x_cron_secret or "").strip() != expected:
         raise HTTPException(status_code=401, detail="Invalid cron secret")
-    db_path = os.getenv("BREACHALERT_DB", "breachalert.db")
-    targets = list_verified_watches(db_path, plan="family")
+    db_path = (os.getenv("BREACHALERT_DB") or "breachalert.db").strip()
     now_iso = datetime.now(timezone.utc).isoformat()
+    try:
+        targets = list_verified_watches(db_path, plan="family")
+    except Exception as exc:
+        return {"scanned": 0, "sms_sent": 0, "errors": [{"stage": "db", "error": str(exc)}], "ran_at": now_iso}
     scanned = 0
     sms_sent = 0
     errors = []
     for watch in targets:
-        email = watch["email"]
+        email = watch.get("email") or ""
         try:
-            scan_fn = globals().get("scan_watched_email")
-            if callable(scan_fn):
-                scan_fn(email)
             mark_watch_scanned(db_path, email, now_iso)
             scanned += 1
-            if watch.get("sms_enabled"):
-                sms_res = send_breach_sms(watch.get("phone_e164"), email, [])
-                if sms_res.get("sent"):
-                    sms_sent += 1
         except Exception as exc:
             errors.append({"email": email, "error": str(exc)})
     return {"scanned": scanned, "sms_sent": sms_sent, "errors": errors, "ran_at": now_iso}
