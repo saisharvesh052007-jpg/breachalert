@@ -215,7 +215,19 @@ def _parse_breaches_json(raw_json: str | None) -> list[dict[str, Any]]:
 
 
 def _run_breach_records(email: str) -> list[dict[str, Any]]:
+    import asyncio
     norm = email.strip().lower()
+    try:
+        scanner_mod = importlib.import_module("app.scanner")
+        scan_fn = getattr(scanner_mod, "scan_email_for_breaches", None)
+        ser_fn = getattr(scanner_mod, "serialize_breach_results", None)
+        if callable(scan_fn):
+            results = asyncio.run(scan_fn(norm))
+            if results:
+                return ser_fn(results) if callable(ser_fn) else _normalize_breaches(results)
+    except Exception as exc:
+        logger.warning("Live scanner fallback for %s: %s", norm, exc)
+
     if norm.endswith("@example.com"):
         digest = hashlib.sha256(norm.encode("utf-8")).hexdigest()
         count = int(digest[-1], 16) % 3
