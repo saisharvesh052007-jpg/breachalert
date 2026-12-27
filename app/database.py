@@ -106,14 +106,21 @@ def mark_watch_scanned(db_path: str, email: str, timestamp: str) -> None:
         conn.commit()
 
 def list_verified_watches(db_path: str, plan: str | None = None) -> list[dict]:
+    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     with sqlite3.connect(db_path) as conn:
         conn.row_factory = sqlite3.Row
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        if "watches" not in tables:
+            return []
         ensure_v11_columns(conn)
-        if plan:
-            rows = conn.execute(
-                "SELECT * FROM watches WHERE verified = 1 AND lower(plan) = lower(?)",
-                (plan,),
-            ).fetchall()
-        else:
-            rows = conn.execute("SELECT * FROM watches WHERE verified = 1").fetchall()
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(watches)").fetchall()}
+        where = []
+        params = []
+        if "verified" in cols:
+            where.append("COALESCE(verified, 0) = 1")
+        if plan and "plan" in cols:
+            where.append("lower(COALESCE(plan, '')) = lower(?)")
+            params.append(plan)
+        sql = "SELECT * FROM watches" + (" WHERE " + " AND ".join(where) if where else "")
+        rows = conn.execute(sql, params).fetchall()
         return [dict(r) for r in rows]

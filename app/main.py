@@ -782,14 +782,17 @@ class SmsConfigRequest(BaseModel):
 
 @app.patch("/watches/{email}/sms")
 def update_watch_sms(email: str, payload: SmsConfigRequest):
-    db_path = os.getenv("BREACHALERT_DB", "breachalert.db")
-    watches = list_verified_watches(db_path)
-    match = next((w for w in watches if w.get("email", "").lower() == email.lower()), None)
+    db_path = (os.getenv("BREACHALERT_DB") or "breachalert.db").strip()
+    try:
+        watches = list_verified_watches(db_path)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Database error: {exc}")
+    match = next((w for w in watches if (w.get("email") or "").lower() == email.lower()), None)
     if not match:
         raise HTTPException(status_code=404, detail="Verified watch not found")
     if payload.sms_enabled and (match.get("plan") or "").lower() != "family":
         raise HTTPException(status_code=400, detail="SMS alerts require the Family plan")
-    phone = normalize_phone(payload.phone_e164) if payload.sms_enabled else normalize_phone(payload.phone_e164)
+    phone = normalize_phone(payload.phone_e164)
     if payload.sms_enabled and not phone:
         raise HTTPException(status_code=400, detail="Provide a valid E.164 phone number (e.g. +919876543210)")
     set_watch_sms(db_path, email, phone, payload.sms_enabled)
