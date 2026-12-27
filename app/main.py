@@ -1,5 +1,7 @@
 import hashlib
 import hmac
+import importlib
+import inspect
 import json
 import logging
 import os
@@ -71,6 +73,7 @@ def _connect() -> sqlite3.Connection:
             otp_hash TEXT NOT NULL DEFAULT '',
             otp_expires_at TEXT,
             found_count INTEGER NOT NULL DEFAULT 0,
+            breaches_json TEXT NOT NULL DEFAULT '[]',
             last_checked_at TEXT,
             created_at TEXT NOT NULL
         )
@@ -81,6 +84,8 @@ def _connect() -> sqlite3.Connection:
         conn.execute("ALTER TABLE watches ADD COLUMN otp_hash TEXT NOT NULL DEFAULT ''")
     if "otp_expires_at" not in cols:
         conn.execute("ALTER TABLE watches ADD COLUMN otp_expires_at TEXT")
+    if "breaches_json" not in cols:
+        conn.execute("ALTER TABLE watches ADD COLUMN breaches_json TEXT NOT NULL DEFAULT '[]'")
     conn.commit()
     return conn
 
@@ -99,11 +104,11 @@ def _send_verification_email(to_email: str, verify_url: str, code: str, plan: st
         {
             "from": FROM_EMAIL,
             "to": [to_email],
-            "subject": f"Your BreachAlert verification code: {code}",
+            "subject": f"Confirm your BreachAlert subscription ({code})",
             "text": (
-                f"Hi,\n\nYour {plan.title()} plan verification code for {to_email} is: {code}\n"
-                f"It expires in {OTP_TTL_MINUTES} minutes.\n\n"
-                f"Or verify via link: {verify_url}\n"
+                f"Hi,\n\nConfirm your subscription to monitor {to_email} on the {plan.title()} plan.\n"
+                f"Verification code: {code} (expires in {OTP_TTL_MINUTES} minutes).\n\n"
+                f"Or click to verify ownership: {verify_url}\n"
             ),
         }
     ).encode("utf-8")
@@ -123,11 +128,11 @@ def _send_verification_email(to_email: str, verify_url: str, code: str, plan: st
         with urllib.request.urlopen(req, timeout=15) as resp:
             if 200 <= getattr(resp, "status", 200) < 300:
                 logger.info("Verification code email sent via Resend to %s", to_email)
-                return True, "Verification code sent. Check Inbox and Spam."
+                return True, "Verification email sent. Confirm ownership to activate monitoring."
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")
         logger.warning("Resend HTTP %s for %s: %s", exc.code, to_email, detail)
-        return False, f"Resend rejected delivery ({exc.code}). Check Render logs or use link below."
+        return False, f"Resend rejected delivery ({exc.code}). Use the verification link below."
     except Exception as exc:
         logger.warning("Resend error for %s: %s", to_email, exc)
         return False, "Email delivery timed out. Use the verification link below."
@@ -135,9 +140,211 @@ def _send_verification_email(to_email: str, verify_url: str, code: str, plan: st
     return False, "Email not delivered; use the verification link below."
 
 
-def _run_breach_check(email: str) -> int:
-    digest = hashlib.sha256(email.strip().lower().encode("utf-8")).hexdigest()
-    return int(digest[-1], 16) % 3 if email.endswith("@example.com") else 0
+def _generate_advice(breaches: list[dict[str, Any]]) -> list[str]:
+    try:
+        advice_mod = importlib.import_module("app.advice")
+        fn = getattr(advice_mod, "generate_advice", None)
+        if callable(fn):
+            tips = fn(breaches)
+            if isinstance(tips, list):
+                return [str(t) for t in tips]
+    except Exception:
+        pass
+
+    classes = {
+        str(c).strip().lower()
+        for b in breaches
+        for c in (b.get("data_classes") or [])
+        if str(c).strip()
+    }
+    tips: list[str] = []
+    if any(k in c for c in classes for k in ("password", "credential")):
+        tips.append("Rotate exposed passwords immediately, enable 2FA, and store unique credentials in a Password Manager.")
+    if any(k in c for c in classes for k in ("credit card", "payment card", "bank", "financial")):
+        tips.append("Freeze your credit with bureaus, request card replacement, and monitor statements for fraud.")
+    if any(k in c for c in classes for k in ("phone", "mobile")):
+        tips.append("Watch for SMS phishing/SIM-swapping and move 2FA away from SMS to an authenticator app.")
+    if any(k in c for c in classes for k in ("dob", "date of birth", "ssn", "address", "identity")):
+        tips.append("Place a fraud alert and review account recovery settings for identity exposure.")
+    if breaches and not tips:
+        tips.append("Enable MFA and watch for targeted phishing messages.")
+    return tips
+
+
+def _normalize_breaches(raw: Any) -> list[dict[str, Any]]:
+    try:
+        scanner_mod = importlib.import_module("app.scanner")
+        fn = getattr(scanner_mod, "normalize_breach_records", None)
+        if callable(fn) and isinstance(raw, list):
+            rows = fn(raw)
+            if isinstance(rows, list):
+                return [dict(r) for r in rows if isinstance(r, dict)]
+    except Exception:
+        pass
+
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or item.get("title") or "UnknownBreach").strip()
+        classes = item.get("data_classes") or item.get("DataClasses") or []
+        if not isinstance(classes, list):
+            classes = [str(classes)] if classes else []
+        out.append(
+            {
+                "name": name,
+                "title": str(item.get("title") or name).strip(),
+                "domain": str(item.get("domain") or "").strip(),
+                "breach_date": str(item.get("breach_date") or item.get("BreachDate") or "").strip(),
+                "data_classes": [str(c).strip() for c in classes if str(c).strip()],
+            }
+        )
+    return out
+
+
+def _parse_breaches_json(raw_json: str | None) -> list[dict[str, Any]]:
+    if not raw_json:
+        return []
+    try:
+        parsed = json.loads(raw_json)
+    except json.JSONDecodeError:
+        return []
+    return _normalize_breaches(parsed)
+
+
+def _run_breach_records(email: str) -> list[dict[str, Any]]:
+    norm = email.strip().lower()
+    if norm.endswith("@example.com"):
+        digest = hashlib.sha256(norm.encode("utf-8")).hexdigest()
+        count = int(digest[-1], 16) % 3
+        catalog = [
+            {
+                "name": "ExampleShop2024",
+                "title": "Example Shop",
+                "domain": "shop.example.com",
+                "breach_date": "2024-08-19",
+                "data_classes": ["Email addresses", "Passwords", "Phone numbers"],
+            },
+            {
+                "name": "ExampleFin2025",
+                "title": "Example FinTech",
+                "domain": "fin.example.com",
+                "breach_date": "2025-02-11",
+                "data_classes": ["Email addresses", "Credit cards", "DOB"],
+            },
+            {
+                "name": "ExampleForum2023",
+                "title": "Example Forum",
+                "domain": "forum.example.com",
+                "breach_date": "2023-11-03",
+                "data_classes": ["Email addresses", "Usernames"],
+            },
+        ]
+        return catalog[:count]
+    return []
+
+
+def _dispatch_breach_alert(to_email: str, new_breaches: list[dict[str, Any]], plan: str) -> bool:
+    if not new_breaches:
+        return False
+
+    try:
+        mailer_mod = importlib.import_module("app.mailer")
+        send_fn = getattr(mailer_mod, "send_breach_alert_email", None)
+        if callable(send_fn):
+            sig = inspect.signature(send_fn)
+            params = sig.parameters
+            if "breaches" in params:
+                kwargs: dict[str, Any] = {"to_email": to_email, "breaches": new_breaches}
+                if "plan" in params:
+                    kwargs["plan"] = plan
+                res = send_fn(**kwargs)
+            else:
+                res = send_fn(to_email, new_breaches, plan)
+            if inspect.isawaitable(res):
+                logger.info("Async mailer returned coroutine for %s; skipping sync wait.", to_email)
+                return False
+            return bool(res)
+    except Exception as exc:
+        logger.warning("Alert mailer failed for %s: %s", to_email, exc)
+
+    if not RESEND_API_KEY:
+        return False
+
+    advice = _generate_advice(new_breaches)
+    lines = [
+        f"- {b.get('title') or b.get('name')} ({b.get('breach_date') or 'Unknown'}): {', '.join(b.get('data_classes') or [])}"
+        for b in new_breaches
+    ]
+    payload = json.dumps(
+        {
+            "from": FROM_EMAIL,
+            "to": [to_email],
+            "subject": f"BreachAlert: {len(new_breaches)} new breach(es) detected for {to_email}",
+            "text": (
+                f"New exposures detected for {to_email}:\n"
+                + "\n".join(lines)
+                + "\n\nActionable Advice:\n"
+                + "\n".join(f"- {a}" for a in advice)
+            ),
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        "https://api.resend.com/emails",
+        data=payload,
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {RESEND_API_KEY}",
+            "Content-Type": "application/json",
+            "User-Agent": "breachalert/1.0",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return 200 <= getattr(resp, "status", 200) < 300
+    except Exception as exc:
+        logger.warning("Resend alert failed for %s: %s", to_email, exc)
+        return False
+
+
+def _scan_and_persist_watch(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
+    email = row["email"]
+    plan = row["plan"]
+    previous_breaches = _parse_breaches_json(row["breaches_json"] if "breaches_json" in row.keys() else "[]")
+    previous_keys = {
+        f"{str(b.get('name', '')).lower()}|{str(b.get('breach_date', '')).lower()}"
+        for b in previous_breaches
+    }
+
+    current_breaches = _run_breach_records(email)
+    new_breaches = [
+        b
+        for b in current_breaches
+        if f"{str(b.get('name', '')).lower()}|{str(b.get('breach_date', '')).lower()}" not in previous_keys
+    ]
+
+    alert_sent = _dispatch_breach_alert(email, new_breaches, plan) if new_breaches else False
+    checked_at = _now_iso()
+    breaches_json = json.dumps(current_breaches)
+    found_count = len(current_breaches)
+
+    conn.execute(
+        "UPDATE watches SET found_count = ?, breaches_json = ?, last_checked_at = ? WHERE email = ?",
+        (found_count, breaches_json, checked_at, email),
+    )
+    conn.commit()
+
+    return {
+        "email": email,
+        "found_count": found_count,
+        "new_breaches_count": len(new_breaches),
+        "alert_sent": alert_sent,
+        "breaches": current_breaches,
+        "advice": _generate_advice(current_breaches),
+        "last_checked_at": checked_at,
+    }
 
 
 @app.api_route("/health/ready", methods=["GET", "HEAD"])
@@ -159,17 +366,21 @@ a{color:#60a5fa}</style></head>
 def get_dashboard() -> dict[str, Any]:
     with _connect() as conn:
         rows = conn.execute("SELECT * FROM watches ORDER BY created_at DESC").fetchall()
-    items = [
-        {
-            "email": r["email"],
-            "plan": r["plan"],
-            "is_verified": bool(r["is_verified"]),
-            "found_count": r["found_count"],
-            "last_checked_at": r["last_checked_at"],
-            "verify_url": f"{APP_BASE_URL}/verify?token={r['verify_token']}",
-        }
-        for r in rows
-    ]
+    items = []
+    for r in rows:
+        breaches = _parse_breaches_json(r["breaches_json"] if "breaches_json" in r.keys() else "[]")
+        items.append(
+            {
+                "email": r["email"],
+                "plan": r["plan"],
+                "is_verified": bool(r["is_verified"]),
+                "found_count": len(breaches) if breaches else r["found_count"],
+                "breaches": breaches,
+                "advice": _generate_advice(breaches),
+                "last_checked_at": r["last_checked_at"],
+                "verify_url": f"{APP_BASE_URL}/verify?token={r['verify_token']}",
+            }
+        )
     return {"items": items}
 
 
@@ -197,9 +408,9 @@ def create_watch(payload: WatchCreate) -> dict[str, Any]:
             """
             INSERT INTO watches (
                 email, plan, is_verified, verify_token, otp_hash, otp_expires_at,
-                found_count, last_checked_at, created_at
+                found_count, breaches_json, last_checked_at, created_at
             )
-            VALUES (?, ?, 0, ?, ?, ?, 0, NULL, ?)
+            VALUES (?, ?, 0, ?, ?, ?, 0, '[]', NULL, ?)
             ON CONFLICT(email) DO UPDATE SET
                 plan=excluded.plan,
                 verify_token=excluded.verify_token,
@@ -266,7 +477,7 @@ def _verify_token_html(raw_token: str | None) -> str:
         email = row["email"]
 
     return f"""<!DOCTYPE html><html><body style="background:#0b1120;color:#f3f4f6;font-family:system-ui;padding:40px">
-    <h2>Email Verified</h2><p><strong>{email}</strong> is now active for BreachAlert monitoring.</p>
+    <h2>Email Verified</h2><p><strong>{email}</strong> is now verified and active for BreachAlert monitoring.</p>
     <p><a href="/ui" style="color:#60a5fa">Go to Dashboard</a></p></body></html>"""
 
 
@@ -288,15 +499,8 @@ def scan_watched(email: str) -> dict[str, Any]:
         if not row:
             raise HTTPException(status_code=404, detail="Watched email not found.")
         if not row["is_verified"]:
-            raise HTTPException(status_code=403, detail="Verify email before scanning.")
-        found = _run_breach_check(norm)
-        checked_at = _now_iso()
-        conn.execute(
-            "UPDATE watches SET found_count = ?, last_checked_at = ? WHERE email = ?",
-            (found, checked_at, norm),
-        )
-        conn.commit()
-    return {"email": norm, "found_count": found, "last_checked_at": checked_at}
+            raise HTTPException(status_code=403, detail="Verify ownership before scanning.")
+        return _scan_and_persist_watch(conn, row)
 
 
 @app.delete("/watches/{email:path}")
@@ -312,17 +516,16 @@ def delete_watch(email: str) -> dict[str, str]:
 
 @app.post("/scans/scheduled/run")
 def run_scheduled_scans() -> dict[str, Any]:
+    alerts_sent = 0
     with _connect() as conn:
-        rows = conn.execute("SELECT email FROM watches WHERE is_verified = 1").fetchall()
+        rows = conn.execute("SELECT * FROM watches WHERE is_verified = 1").fetchall()
         checked_at = _now_iso()
         for r in rows:
-            found = _run_breach_check(r["email"])
-            conn.execute(
-                "UPDATE watches SET found_count = ?, last_checked_at = ? WHERE email = ?",
-                (found, checked_at, r["email"]),
-            )
-        conn.commit()
-    return {"scanned": len(rows), "last_checked_at": checked_at}
+            outcome = _scan_and_persist_watch(conn, r)
+            checked_at = outcome["last_checked_at"]
+            if outcome["alert_sent"]:
+                alerts_sent += 1
+    return {"scanned": len(rows), "alerts_sent": alerts_sent, "last_checked_at": checked_at}
 
 
 @app.get("/ui", response_class=HTMLResponse)
@@ -333,6 +536,7 @@ def dashboard_ui(request: Request) -> str:
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>BreachAlert Dashboard</title>
+  <link rel="stylesheet" href="/static/timeline.css" />
   <style>
     :root {
       color-scheme: dark;
@@ -344,7 +548,7 @@ def dashboard_ui(request: Request) -> str:
       --warn-bg: rgba(245,158,11,0.16); --warn-fg: #fbbf24;
       --err-bg: rgba(239,68,68,0.16); --err-fg: #f87171;
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       background: var(--bg); color: var(--text);
       font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -376,9 +580,9 @@ def dashboard_ui(request: Request) -> str:
     .msg { margin-top: 10px; font-size: 13px; color: var(--ok-fg); word-break: break-all; }
     .card {
       background: var(--card); border: 1px solid var(--border); border-radius: 12px;
-      padding: 18px 20px; display: flex; justify-content: space-between;
-      align-items: center; flex-wrap: wrap; gap: 12px; width: 100%;
+      padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; width: 100%;
     }
+    .card-top { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
     .meta { color: var(--muted); font-size: 13px; margin-top: 6px; }
     .badges { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     .badge { padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
@@ -387,6 +591,13 @@ def dashboard_ui(request: Request) -> str:
     .plan-family { background: var(--fam-bg); color: var(--fam-fg); }
     .plan-free { background: var(--free-bg); color: var(--free-fg); }
     .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .timeline-box { background: #0f172a; border: 1px solid #1e293b; border-radius: 10px; padding: 12px 14px; }
+    .timeline-title { font-size: 12px; font-weight: 700; text-transform: uppercase; color: #93c5fd; margin-bottom: 8px; letter-spacing: 0.04em; }
+    .breach-row { padding: 8px 0; border-top: 1px solid #1e293b; }
+    .breach-row:first-of-type { border-top: 0; padding-top: 0; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .chip { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(59,130,246,0.18); border: 1px solid rgba(96,165,250,0.4); color: #dbeafe; }
+    .advice-list { margin-top: 8px; padding-left: 18px; font-size: 13px; color: #cbd5e1; }
   </style>
 </head>
 <body>
@@ -402,7 +613,7 @@ def dashboard_ui(request: Request) -> str:
           <option value="free">Free (1 email)</option>
           <option value="family">Family (5 emails)</option>
         </select>
-        <button type="button" onclick="addWatch()">Send 6-Digit Code</button>
+        <button type="button" onclick="addWatch()">Send Confirmation Code</button>
       </div>
       <div id="watchMsg" class="msg"></div>
     </div>
@@ -425,6 +636,25 @@ def dashboard_ui(request: Request) -> str:
       const el = document.getElementById("watchMsg");
       el.style.color = isErr ? "var(--err-fg)" : "var(--ok-fg)";
       el.textContent = text;
+    }
+    function renderTimeline(breaches, advice) {
+      const list = Array.isArray(breaches) ? breaches : [];
+      if (!list.length) {
+        return `<div class="timeline-box"><div class="meta" style="margin:0;">No breach timeline records yet. Run a scan to inspect leaked data types.</div></div>`;
+      }
+      const rowsHtml = list.map(b => {
+        const classes = Array.isArray(b.data_classes) && b.data_classes.length ? b.data_classes : ["Data classes not disclosed"];
+        const chips = classes.map(c => `<span class="chip">${esc(c)}</span>`).join("");
+        return `
+          <div class="breach-row">
+            <div><strong>${esc(b.title || b.name || "Unknown Breach")}</strong> <span class="meta">(${esc(b.domain || "n/a")} &middot; ${esc(b.breach_date || "Unknown date")})</span></div>
+            <div class="chips">${chips}</div>
+          </div>`;
+      }).join("");
+      const adviceHtml = (Array.isArray(advice) && advice.length)
+        ? `<div class="timeline-title" style="margin-top:10px;">Actionable Advice</div><ul class="advice-list">${advice.map(a => `<li>${esc(a)}</li>`).join("")}</ul>`
+        : "";
+      return `<div class="timeline-box"><div class="timeline-title">Breach Timeline</div>${rowsHtml}${adviceHtml}</div>`;
     }
     async function loadDashboard() {
       const res = await fetch("/dashboard");
@@ -450,19 +680,22 @@ def dashboard_ui(request: Request) -> str:
           `;
         return `
           <div class="card">
-            <div>
-              <div class="badges">
-                <strong>${esc(item.email)}</strong>
-                <span class="badge ${verCls}">${verLabel}</span>
-                <span class="badge ${planCls}">${planLabel}</span>
+            <div class="card-top">
+              <div>
+                <div class="badges">
+                  <strong>${esc(item.email)}</strong>
+                  <span class="badge ${verCls}">${verLabel}</span>
+                  <span class="badge ${planCls}">${planLabel}</span>
+                </div>
+                <div class="meta">Breaches found: <strong>${count}</strong> &middot; Last scan: ${esc(fmtTime(item.last_checked_at))}</div>
               </div>
-              <div class="meta">Breaches found: <strong>${count}</strong> &middot; Last scan: ${esc(fmtTime(item.last_checked_at))}</div>
+              <div class="actions">
+                ${verifyControls}
+                <button type="button" onclick="scanEmail('${enc}')">Scan Now</button>
+                <button type="button" class="danger" onclick="deleteWatch('${enc}')">Delete</button>
+              </div>
             </div>
-            <div class="actions">
-              ${verifyControls}
-              <button type="button" onclick="scanEmail('${enc}')">Scan Now</button>
-              <button type="button" class="danger" onclick="deleteWatch('${enc}')">Delete</button>
-            </div>
+            ${renderTimeline(item.breaches, item.advice)}
           </div>`;
       }).join("");
     }
@@ -496,7 +729,8 @@ def dashboard_ui(request: Request) -> str:
       const email = decodeURIComponent(enc);
       const res = await fetch("/scan/watched/" + encodeURIComponent(email), { method: "POST" });
       const out = await res.json().catch(() => ({}));
-      setMsg(res.ok ? `Scanned ${email}: ${out.found_count} breach(es).` : (out.detail || "Scan failed."), !res.ok);
+      const alertNote = out.alert_sent ? " · Alert email sent" : "";
+      setMsg(res.ok ? `Scanned ${email}: ${out.found_count} breach(es)${alertNote}.` : (out.detail || "Scan failed."), !res.ok);
       loadDashboard();
     }
     async function deleteWatch(enc) {
@@ -508,7 +742,7 @@ def dashboard_ui(request: Request) -> str:
     async function runScheduled() {
       const res = await fetch("/scans/scheduled/run", { method: "POST" });
       const out = await res.json().catch(() => ({}));
-      setMsg(res.ok ? `Scheduled scan complete (${out.scanned} verified).` : "Scheduled scan failed.", !res.ok);
+      setMsg(res.ok ? `Scheduled scan complete (${out.scanned} verified, ${out.alerts_sent ?? 0} alert(s)).` : "Scheduled scan failed.", !res.ok);
       loadDashboard();
     }
     loadDashboard();

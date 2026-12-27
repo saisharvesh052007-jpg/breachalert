@@ -1,9 +1,13 @@
+from __future__ import annotations
+
 import json
 import logging
 import os
 import urllib.error
 import urllib.request
 from typing import Any
+
+from app.advice import generate_advice
 
 logger = logging.getLogger("breachalert.mailer")
 
@@ -71,18 +75,43 @@ def send_verification_email(to_email: str, verify_url: str, plan: str = "free") 
     return _send_mail(to_email, subject, body, fallback_note=f"Verify URL: {verify_url}")
 
 
+def _format_breach_line(breach: Any) -> str:
+    if isinstance(breach, dict):
+        title = str(breach.get("title") or breach.get("name") or "Unknown Breach").strip()
+        date = str(breach.get("breach_date") or breach.get("BreachDate") or "Unknown date").strip()
+        domain = str(breach.get("domain") or "").strip()
+        raw_classes = breach.get("data_classes") or breach.get("DataClasses") or []
+        classes = ", ".join(str(c).strip() for c in raw_classes if str(c).strip()) if isinstance(raw_classes, list) else ""
+        domain_part = f" ({domain})" if domain else ""
+        classes_part = f" | Exposed: {classes}" if classes else ""
+        return f"- {title}{domain_part} [{date}]{classes_part}"
+    return f"- {breach}"
+
+
 def send_breach_alert_email(to_email: str, breaches: list[Any], plan: str = "free") -> bool:
-    count = len(breaches) if isinstance(breaches, list) else 0
-    subject = f"BreachAlert: {count} breach(es) found for {to_email}"
-    details = "\n".join(f"- {b}" for b in breaches) if count else "No details provided."
+    breach_list = breaches if isinstance(breaches, list) else []
+    count = len(breach_list)
+    subject = f"BreachAlert: {count} new breach(es) found for {to_email}"
+    details = "\n".join(_format_breach_line(b) for b in breach_list) if count else "No details provided."
+
+    dict_breaches = [b for b in breach_list if isinstance(b, dict)]
+    advice_items = generate_advice(dict_breaches)
+    advice_section = ""
+    if advice_items:
+        advice_section = "\nRecommended Actions:\n" + "\n".join(f"- {tip}" for tip in advice_items) + "\n"
+
     body = (
         f"Hi,\n\n"
-        f"Your {plan.title()} plan scan detected {count} breach(es) for {to_email}:\n"
+        f"Your {plan.title()} plan scan detected {count} new breach(es) for {to_email}:\n"
         f"{details}\n"
+        f"{advice_section}"
     )
     return _send_mail(to_email, subject, body, fallback_note=f"Breaches: {count}")
 
 
 class Mailer:
     def send_verification(self, to_email: str, verify_url: str, plan: str = "free") -> bool:
-        return send_verification_email
+        return send_verification_email(to_email, verify_url, plan=plan)
+
+    def send_breach_alert(self, to_email: str, breaches: list[Any], plan: str = "free") -> bool:
+        return send_breach_alert_email(to_email, breaches, plan=plan)
